@@ -1,0 +1,35 @@
+[Unit]
+Description=MultiStream Hub - API e motor de distribuição
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User=multistream
+Group=multistream
+WorkingDirectory=/opt/multistream-hub/current/apps/api
+EnvironmentFile=/etc/multistream-hub/api.env
+ExecStart=/usr/bin/node dist/server.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+# Hardening (menor privilégio)
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+RuntimeDirectory=multistream-hub
+StateDirectory=multistream-hub
+
+[Install]
+WantedBy=multi-user.target

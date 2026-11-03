@@ -1,0 +1,53 @@
+name: Rollback
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Release alvo (ex.: 20260101120000-abc1234). Vazio = release anterior."
+        required: false
+        default: ""
+      force:
+        description: "Prosseguir mesmo com transmissão ao vivo em andamento"
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - name: Configurar SSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      - name: Rollback
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          PORT: ${{ secrets.DEPLOY_PORT }}
+          USER_: ${{ secrets.DEPLOY_USER }}
+          TARGET: ${{ inputs.release }}
+          FORCE: ${{ inputs.force && '--force' || '' }}
+        run: |
+          if [ -n "$TARGET" ] && ! [[ "$TARGET" =~ ^[0-9]{14}-[0-9a-f]{7,40}$ ]]; then
+            echo "Nome de release inválido" >&2; exit 1
+          fi
+          SSH_OPTS="-i $HOME/.ssh/id_deploy -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes"
+          echo "Releases disponíveis:"
+          ssh -p "${PORT:-22}" $SSH_OPTS "$USER_@$HOST" "ls -1 /opt/multistream-hub/releases"
+          ssh -p "${PORT:-22}" $SSH_OPTS "$USER_@$HOST" "sudo -n /usr/local/sbin/msh-activate $FORCE --rollback $TARGET"
+      - name: Limpar chave
+        if: always()
+        run: rm -f ~/.ssh/id_deploy

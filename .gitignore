@@ -1,0 +1,35 @@
+# Dependências e build
+node_modules/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+
+# Segredos — NUNCA versionar
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+id_ed25519*
+id_rsa*
+secrets/
+*.secret
+
+# Dados locais e logs
+*.log
+logs/
+data/
+tmp/
+recordings/
+
+# Release local
+*.tar.gz
+
+# SO / editores
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json

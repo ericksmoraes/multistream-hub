@@ -1,0 +1,30 @@
+# MediaMTX — configuração da Etapa 1 (placeholder seguro).
+# A autenticação por stream key própria e a integração com o motor
+# são implementadas e validadas na Etapa 2.
+
+logLevel: info
+
+rtmp: yes
+rtmpAddress: :1935
+rtmpEncryption: "no"
+
+rtsp: no
+webrtc: no
+hls: no
+srt: no
+api: no
+metrics: no
+
+# Até a Etapa 2, só localhost pode publicar/ler (evita ingestão aberta).
+authMethod: internal
+authInternalUsers:
+  - user: any
+    pass:
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+
+paths:
+  all_others:

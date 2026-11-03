@@ -1,0 +1,32 @@
+[Unit]
+Description=MultiStream Hub - Ingestão RTMP (MediaMTX)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=multistream
+Group=multistream
+ExecStart=/usr/local/bin/mediamtx /etc/multistream-hub/mediamtx.yml
+Restart=on-failure
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+
+# O deploy NUNCA reinicia este serviço (interromperia uma live em andamento).
+
+[Install]
+WantedBy=multi-user.target

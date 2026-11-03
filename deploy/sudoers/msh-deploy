@@ -1,0 +1,2 @@
+# O usuário de deploy só pode executar o ativador de releases (valida seus argumentos).
+msh-deploy ALL=(root) NOPASSWD: /usr/local/sbin/msh-activate *
