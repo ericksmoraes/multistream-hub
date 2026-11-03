@@ -50,7 +50,7 @@ cp .env.example .env    # nunca versionar o .env
 | Documento | Conteúdo |
 |---|---|
 | [GITHUB_SETUP](docs/GITHUB_SETUP.md) | Criar repo, branches, proteções, secrets |
-| [INSTALL](docs/INSTALL.md) | Preparar o servidor e fazer o primeiro deploy |
+| [INSTALL](docs/INSTALL.md) | Instalar no servidor (a partir do tar.gz ou via GitHub Actions) |
 | [UPDATE](docs/UPDATE.md) | Atualizações |
 | [ROLLBACK](docs/ROLLBACK.md) | Reverter versão |
 | [SECURITY](docs/SECURITY.md) | Segredos, acessos e modelo de ameaças |

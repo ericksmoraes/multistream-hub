@@ -2,7 +2,7 @@
 # Preparação ÚNICA do servidor Ubuntu 24.04 (executar como root, a partir do clone do repositório).
 #
 #   sudo ADMIN_IPS="203.0.113.10/32,198.51.100.0/24" \
-#        DEPLOY_PUBKEY="ssh-ed25519 AAAA... github-deploy" \
+#        DEPLOY_PUBKEY="ssh-ed25519 AAAA..."   (opcional; só para deploy via GitHub Actions) \
 #        OBS_IPS="203.0.113.20/32" \
 #        ./deploy/scripts/bootstrap.sh
 #
@@ -11,7 +11,7 @@ set -euo pipefail
 
 [ "$(id -u)" = 0 ] || { echo "Execute como root." >&2; exit 1; }
 : "${ADMIN_IPS:?Defina ADMIN_IPS (CIDRs do painel, separados por vírgula)}"
-: "${DEPLOY_PUBKEY:?Defina DEPLOY_PUBKEY (chave pública SSH usada pelo GitHub Actions)}"
+DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"   # opcional: só necessária para deploy via GitHub Actions
 OBS_IPS="${OBS_IPS:-}"
 NODE_MAJOR="${NODE_MAJOR:-24}"
 MEDIAMTX_VERSION="${MEDIAMTX_VERSION:-latest}"   # recomendado fixar, ex.: v1.x.y
@@ -37,10 +37,12 @@ id multistream >/dev/null 2>&1 || useradd --system --home-dir /var/lib/multistre
 id msh-deploy  >/dev/null 2>&1 || useradd --create-home --shell /bin/bash msh-deploy
 usermod -aG multistream msh-deploy
 usermod -aG multistream www-data
-install -d -m 700 -o msh-deploy -g msh-deploy /home/msh-deploy/.ssh
-echo "$DEPLOY_PUBKEY" > /home/msh-deploy/.ssh/authorized_keys
-chown msh-deploy:msh-deploy /home/msh-deploy/.ssh/authorized_keys
-chmod 600 /home/msh-deploy/.ssh/authorized_keys
+if [ -n "$DEPLOY_PUBKEY" ]; then
+  install -d -m 700 -o msh-deploy -g msh-deploy /home/msh-deploy/.ssh
+  echo "$DEPLOY_PUBKEY" > /home/msh-deploy/.ssh/authorized_keys
+  chown msh-deploy:msh-deploy /home/msh-deploy/.ssh/authorized_keys
+  chmod 600 /home/msh-deploy/.ssh/authorized_keys
+fi
 
 echo "==> Diretórios"
 install -d -m 755 "$ROOT"
@@ -126,4 +128,4 @@ ufw --force enable
 systemctl enable --now fail2ban
 
 echo
-echo "Bootstrap concluído. Próximo passo: configurar os GitHub Secrets e executar o workflow 'Deploy' (docs/INSTALL.md)."
+echo "Bootstrap concluído. (Instalação local: rode ./deploy/scripts/update.sh; via GitHub: veja docs/INSTALL.md.)"

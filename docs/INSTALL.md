@@ -1,5 +1,30 @@
 # Instalação (Ubuntu Server 24.04 LTS, nativa)
 
+## Opção A — Sem GitHub (a partir do tar.gz)
+
+```bash
+# 1. Do seu PC, envie o pacote ao servidor
+scp multistream-hub-etapa1.tar.gz USUARIO@IP_DO_SERVIDOR:~/
+
+# 2. No servidor
+tar -xzf multistream-hub-etapa1.tar.gz && cd multistream-hub
+sudo ADMIN_IPS="SEU.IP.PUBLICO/32" OBS_IPS="IP.DO.OBS/32" ./deploy/scripts/install.sh
+
+# 3. Teste
+curl -s http://127.0.0.1:4000/health
+systemctl status msh-api msh-mediamtx
+```
+
+- `ADMIN_IPS`: IPs que acessam o painel (Nginx + firewall). `OBS_IPS`: IPs que publicam na porta 1935 (vazio = porta fechada).
+- **Cuidado com o firewall:** o UFW libera o SSH na porta 22 (ou `SSH_PORT=...`) e o painel só para `ADMIN_IPS`.
+- Opcional: `MEDIAMTX_VERSION=vX.Y.Z` para fixar a versão (padrão: a mais recente, com SHA-256 verificado).
+- **Atualizar:** extraia o novo tar.gz em outra pasta e rode `sudo ./deploy/scripts/update.sh`
+  (health check + rollback automático). Use `--force` para atualizar durante uma live. Se `deploy/` mudou
+  (units, nginx, mediamtx), rode `sudo ADMIN_IPS=... ./deploy/scripts/bootstrap.sh` antes (é idempotente).
+- **Rollback manual:** `sudo msh-activate --rollback`.
+
+## Opção B — Com GitHub Actions
+
 ## 1. Preparar o servidor (uma vez)
 
 No servidor, como root (ou com sudo), a partir de um clone do repositório:
@@ -16,7 +41,7 @@ sudo ADMIN_IPS="203.0.113.10/32" \
 | Variável | Obrigatória | Descrição |
 |---|---|---|
 | `ADMIN_IPS` | sim | CIDRs com acesso ao painel (Nginx + UFW) |
-| `DEPLOY_PUBKEY` | sim | chave pública SSH do deploy |
+| `DEPLOY_PUBKEY` | só na Opção B | chave pública SSH do deploy |
 | `OBS_IPS` | recomendado | CIDRs que podem publicar na porta 1935; vazio = porta fechada |
 | `NODE_MAJOR` | não | padrão 24 |
 | `MEDIAMTX_VERSION` | não | `latest` ou tag fixa (**fixe em produção**); o download é verificado por SHA-256 |
