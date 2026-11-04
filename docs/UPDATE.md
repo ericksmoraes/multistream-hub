@@ -1,27 +1,33 @@
-# Atualização
+# Atualização e rollback
 
-1. Merge em `main` (ou *Run workflow* em **Deploy**).
-2. O workflow roda CI, empacota `<AAAAMMDDHHMMSS-sha>.tar.gz`, envia via SCP, confere SHA-256, extrai em `releases/`,
-   instala dependências de produção (`npm ci --omit=dev`) e chama `msh-activate`.
-3. `msh-activate`: troca o symlink `current` atomicamente → migrações (se houver) → `systemctl restart msh-api` →
-   health check (30 s). Falhou ⇒ volta sozinho para a release anterior.
-4. Mantém as 5 últimas releases.
-
-**Lives em andamento:** se houver `/run/multistream-hub/live.lock`, o deploy aborta. Use `force` apenas se aceitar
-interromper os destinos. O MediaMTX nunca é reiniciado pelo deploy.
-
-**Atualizar a infraestrutura** (units, nginx, mediamtx.yml): faça `git pull` no servidor e rode `bootstrap.sh` novamente (idempotente).
-
-## Atualização local (sem GitHub), a partir de um tar.gz
+## Atualizar (sempre fora de live)
 
 ```bash
-tar -xzf multistream-hub-etapaN.tar.gz -C /opt/src-novo && cd /opt/src-novo/multistream-hub
+sudo rm -rf /opt/multistream-hub-src/multistream-hub
+sudo tar -xzf ~/multistream-hub-X.Y.Z.tar.gz -C /opt/multistream-hub-src
+cd /opt/multistream-hub-src/multistream-hub
 sudo ./deploy/scripts/update.sh
 ```
 
-O `update.sh` recusa rodar durante uma live. Ele: (1) sincroniza `api.env` (só acrescenta variáveis novas, como
-`ADMIN_API_TOKEN`), units systemd, `msh-activate`, sudoers e a CLI `msh`; (2) compila e ativa a release, com
-health check e rollback automático; (3) aplica o `mediamtx.yml` e reinicia o MediaMTX **só se ele mudou**,
-voltando ao arquivo anterior se o MediaMTX não subir.
+O `update.sh`:
 
-> O caminho via GitHub Actions (`remote-release.sh`) atualiza só a aplicação, não a configuração do sistema.
+1. recusa rodar se houver live ou teste com envio externo (`live.lock`);
+2. sincroniza o sistema: acrescenta variáveis novas ao `api.env` (nunca sobrescreve), atualiza units, CLI, Nginx
+   (testado com `nginx -t`; se inválido, mantém o anterior e para), TLS, fail2ban e timers;
+3. compila e cria a release em `/opt/multistream-hub/releases/`;
+4. ativa com o `msh-activate`: migrações → troca de release → reinício da API → health check, com volta automática
+   para a release anterior se algo falhar;
+5. aplica o `mediamtx.yml` e reinicia o MediaMTX só se ele mudou (voltando ao anterior se não subir).
+
+Depois de atualizar: `sudo msh doctor` e, se quiser, `sudo msh acceptance`.
+
+## Rollback
+
+```bash
+ls /opt/multistream-hub/releases
+sudo msh-activate --rollback                      # volta para a release anterior
+sudo msh-activate --rollback 20261104120358-96ab359
+```
+
+O rollback troca o **código**, não os dados. As migrações são aditivas, então a release anterior funciona com o banco
+atual. Para voltar também os dados, use um backup: [BACKUP.md](BACKUP.md).

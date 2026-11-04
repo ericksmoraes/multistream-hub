@@ -75,6 +75,7 @@ export class Engine {
   private testStatus: (() => unknown) | null = null;
   private stopped = false;
   private liveOpen = false;
+  private liveSince: string | null = null;
   private readonly history: HistorySink;
   private health: HealthMonitor | null = null;
 
@@ -183,6 +184,7 @@ export class Engine {
     this.applyLock();
     if (on && !this.liveOpen) {
       this.liveOpen = true;
+      this.liveSince = new Date().toISOString();
       this.history.liveStarted([...wanted].map((id) => ({ id, name: this.o.store.get(id)?.name ?? id })));
     }
   }
@@ -190,6 +192,7 @@ export class Engine {
   private endLive(reason: string): void {
     if (!this.liveOpen) return;
     this.liveOpen = false;
+    this.liveSince = null;
     this.history.liveEnded(reason);
   }
 
@@ -286,6 +289,8 @@ export class Engine {
     return {
       armed: this.armed,
       live: this.liveLockWanted,
+      /** Início da live atual (primeiro destino no ar), até o desarme. */
+      liveSince: this.liveSince,
       source: {
         ...this.source,
         disarmInSeconds:

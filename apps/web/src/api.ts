@@ -50,6 +50,7 @@ export interface Destination {
 export interface Status {
   armed: boolean;
   live: boolean;
+  liveSince: string | null;
   source: { ready: boolean; reachable: boolean; tracks: string[]; readyTime: string | null; disarmInSeconds: number | null };
   ingest: { configured: boolean; user: string; path: string; rotatedAt: string | null; server?: string };
   destinations: Destination[];

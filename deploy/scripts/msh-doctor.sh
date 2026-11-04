@@ -59,6 +59,13 @@ set -a; . "$ENV"; set +a
 if node /opt/multistream-hub/current/apps/api/dist/cli.js user list 2>/dev/null | grep -q "Nenhum usuário"; then fail "nenhum usuário do painel: sudo msh user add NOME --role admin"; else pass "$users usuário(s) do painel"; fi
 if node /opt/multistream-hub/current/apps/api/dist/cli.js audit verify >/dev/null 2>&1; then pass "auditoria íntegra"; else fail "auditoria com cadeia quebrada (msh audit verify)"; fi
 
+echo "Backup"
+last="$(cat /var/backups/multistream-hub/last_ok 2>/dev/null || true)"
+if [ -z "$last" ]; then alert "nenhum backup ainda (sudo msh backup)"
+elif [ $(( $(date +%s) - $(date -d "$last" +%s) )) -lt $((36*3600)) ]; then pass "último backup: $last"
+else fail "último backup há mais de 36 h ($last)"; fi
+systemctl is-enabled --quiet msh-backup.timer 2>/dev/null && pass "backup diário agendado" || alert "msh-backup.timer desativado"
+
 df_pct="$(df --output=pcent / | tail -1 | tr -dc 0-9)"
 [ "${df_pct:-0}" -lt 85 ] && pass "disco com ${df_pct}% de uso" || alert "disco com ${df_pct}% de uso"
 

@@ -24,6 +24,9 @@ case "${1:-} ${2:-}" in
     echo "Nomes/IPs cobertos: $(cat "$D/server.sans" 2>/dev/null || echo '?')"
     exit 0 ;;
   "doctor "*) exec /usr/local/sbin/msh-doctor ;;
+  "backup "*) shift; exec /usr/local/sbin/msh-backup "$@" ;;
+  "restore "*) shift; exec /usr/local/sbin/msh-backup restore "$@" ;;
+  "acceptance "*) exec /usr/local/sbin/msh-acceptance ;;
 esac
 
 set -a

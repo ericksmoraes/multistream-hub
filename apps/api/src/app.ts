@@ -440,7 +440,7 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
     // ações feitas fora da API pela CLI (como root no servidor) e registradas por ela
     if (path === "/admin/audit/note" && method === "POST" && ctx.via === "bearer") {
       const b = (await readJson(req)) as { action?: unknown };
-      if (b.action !== "token.rotate") throw new HttpError(400, "invalid_action");
+      if (!["token.rotate", "backup.ok", "backup.copy_failed", "backup.restored"].includes(String(b.action))) throw new HttpError(400, "invalid_action");
       audits.set(res, { ...audits.get(res), details: { note: b.action } });
       return send(res, 200, { noted: true });
     }

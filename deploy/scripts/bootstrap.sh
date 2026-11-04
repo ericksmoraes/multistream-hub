@@ -33,7 +33,11 @@ if ! command -v node >/dev/null || [ "$(node -p 'process.versions.node.split("."
 fi
 
 echo "==> Usuários"
-id multistream >/dev/null 2>&1 || useradd --system --home-dir /var/lib/multistream-hub --shell /usr/sbin/nologin multistream
+if ! id multistream >/dev/null 2>&1; then
+  # se o grupo sobrou de uma instalação anterior, reaproveita
+  if getent group multistream >/dev/null; then G=(-g multistream); else G=(); fi
+  useradd --system "${G[@]}" --home-dir /var/lib/multistream-hub --shell /usr/sbin/nologin multistream
+fi
 id msh-deploy  >/dev/null 2>&1 || useradd --create-home --shell /bin/bash msh-deploy
 usermod -aG multistream msh-deploy
 usermod -aG multistream www-data
@@ -125,4 +129,4 @@ ufw --force enable
 systemctl enable --now fail2ban
 
 echo
-echo "Bootstrap concluído. (Instalação local: rode ./deploy/scripts/update.sh; via GitHub: veja docs/INSTALL.md.)"
+echo "Bootstrap concluído. (Próximo passo: ./deploy/scripts/update.sh, que o install.sh já executa.)"

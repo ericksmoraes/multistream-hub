@@ -98,3 +98,43 @@ export function HealthDetail({ d, onClose }: { d: Destination; onClose: () => vo
     </section>
   );
 }
+
+/** Página Health Check: todos os destinos com o resultado de cada etapa. */
+export function HealthPage({ status }: { status: import("../api").Status }) {
+  const can = useCan();
+  const fromHash = new URLSearchParams(location.hash.split("?")[1] ?? "").get("d");
+  const [sel, setSel] = useState<string | null>(fromHash);
+  const [busy, setBusy] = useState(false);
+  const dests = status.destinations.filter((d) => !d.flaggedDuplicate);
+  const cur = dests.find((d) => d.id === sel) ?? null;
+  return (
+    <section>
+      <div className="section-head">
+        <h2>Health Check</h2>
+        {can("operator") && <button className="btn-outline-ok" disabled={busy} onClick={() => { setBusy(true); void api("POST", "/engine/check").finally(() => setBusy(false)); }}>{busy ? "Verificando…" : "Verificar todos"}</button>}
+      </div>
+      <p className="muted">DNS, conexão, certificado (RTMPS) e handshake RTMP, sem publicar nada e sem enviar a stream key. Automático a cada 5 minutos.</p>
+      <table className="list">
+        <thead><tr><th>Destino</th><th>Link</th><th>DNS</th><th>TCP</th><th>TLS</th><th>RTMP</th><th>Verificado</th></tr></thead>
+        <tbody>
+          {dests.map((d) => {
+            const l = d.health?.last;
+            const ms = (s: { ok: boolean; ms: number | null } | null | undefined) => (!s ? "–" : s.ok ? `${s.ms ?? 0} ms` : "falhou");
+            return (
+              <tr key={d.id} className={sel === d.id ? "selected" : undefined} onClick={() => setSel(d.id)} style={{ cursor: "pointer" }}>
+                <td>{d.name}</td>
+                <td><HealthBadge h={d.health} /></td>
+                <td className="num">{d.health?.source === "live" ? "no ar" : ms(l?.dns)}</td>
+                <td className="num">{d.health?.source === "live" ? "–" : ms(l?.tcp)}</td>
+                <td className="num">{d.health?.source === "live" ? "–" : l?.target.tls ? ms(l?.tls) : "n/a"}</td>
+                <td className="num">{d.health?.source === "live" ? "–" : ms(l?.rtmp)}</td>
+                <td className="muted">{d.health?.checkedAt ? when(d.health.checkedAt) : "nunca"}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {cur && <HealthDetail d={cur} onClose={() => setSel(null)} />}
+    </section>
+  );
+}

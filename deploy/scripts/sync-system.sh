@@ -40,6 +40,8 @@ if [ "$PHASE" = pre ]; then
   # --- Etapa 6: TLS, Nginx (HTTPS), fail2ban, atualizações automáticas
   install_if_changed "$HERE/deploy/scripts/tls.sh" /usr/local/sbin/msh-tls 755 || true
   install_if_changed "$HERE/deploy/scripts/msh-doctor.sh" /usr/local/sbin/msh-doctor 755 || true
+  install_if_changed "$HERE/deploy/scripts/msh-backup.sh" /usr/local/sbin/msh-backup 755 || true
+  install_if_changed "$HERE/deploy/scripts/msh-acceptance.sh" /usr/local/sbin/msh-acceptance 755 || true
   /usr/local/sbin/msh-tls internal
   /usr/local/sbin/msh-tls renew
   ADMIN_IPS_ENV="$(grep '^ADMIN_ALLOWED_IPS=' "$ENV_FILE" | cut -d= -f2- || true)"
@@ -83,6 +85,8 @@ if [ "$PHASE" = pre ]; then
   done
   if [ "$UNITS_CHANGED" = 1 ]; then systemctl daemon-reload; fi
   systemctl enable --now msh-tls-renew.timer >/dev/null 2>&1 || true
+  systemctl enable --now msh-backup.timer >/dev/null 2>&1 || true
+  command -v rclone >/dev/null || apt-get install -y rclone >/dev/null 2>&1 || say "AVISO: rclone não instalado (cópias remotas de backup indisponíveis)"
   install_if_changed "$HERE/deploy/scripts/msh-activate.sh" /usr/local/sbin/msh-activate 755 || true
   install_if_changed "$HERE/deploy/scripts/msh-cli.sh" /usr/local/sbin/msh 755 || true
   if install_if_changed "$HERE/deploy/sudoers/msh-deploy" /etc/sudoers.d/msh-deploy 440; then visudo -cf /etc/sudoers.d/msh-deploy; fi

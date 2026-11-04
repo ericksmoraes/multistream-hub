@@ -1,0 +1,9 @@
+[Unit]
+Description=MultiStream Hub - backup diário cifrado
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/msh-backup agora
+Nice=10
+IOSchedulingClass=idle

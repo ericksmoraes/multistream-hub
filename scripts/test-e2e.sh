@@ -18,4 +18,4 @@ if [ ! -x "$DIR/mediamtx" ]; then
 fi
 command -v ffmpeg >/dev/null || { echo "ffmpeg não encontrado" >&2; exit 1; }
 npm -w apps/api run build
-MEDIAMTX_BIN="$PWD/$DIR/mediamtx" node --test apps/api/dist/e2e.test.js   # E2E_DATABASE_URL opcional (ver test-pg.sh)
+MEDIAMTX_BIN="$PWD/$DIR/mediamtx" node --test --test-concurrency=1 apps/api/dist/e2e.test.js apps/api/dist/e2e-chaos.test.js   # E2E_DATABASE_URL opcional (ver test-pg.sh)

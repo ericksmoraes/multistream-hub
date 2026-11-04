@@ -1,82 +1,67 @@
-# Instalação (Ubuntu Server 24.04 LTS, nativa)
+# Instalação do zero
 
-## Opção A — Sem GitHub (a partir do tar.gz)
+Servidor: **Ubuntu Server 24.04 LTS**, com acesso à internet para baixar pacotes. Recomendações de tamanho em
+[CAPACITY.md](CAPACITY.md).
+
+## 1. Enviar o pacote e instalar
+
+Do seu computador:
 
 ```bash
-# 1. Do seu PC, envie o pacote ao servidor
-scp multistream-hub-etapa1.tar.gz USUARIO@IP_DO_SERVIDOR:~/
-
-# 2. No servidor
-tar -xzf multistream-hub-etapa1.tar.gz && cd multistream-hub
-sudo ADMIN_IPS="SEU.IP.PUBLICO/32" OBS_IPS="IP.DO.OBS/32" ./deploy/scripts/install.sh
-
-# 3. Teste
-curl -s http://127.0.0.1:4000/health
-systemctl status msh-api msh-mediamtx
+scp multistream-hub-1.0.0.tar.gz USUARIO@IP_DO_SERVIDOR:~/
 ```
 
-- `ADMIN_IPS`: IPs que acessam o painel (Nginx + firewall). `OBS_IPS`: IPs que publicam na porta 1935 (vazio = porta fechada).
-- **Cuidado com o firewall:** o UFW libera o SSH na porta 22 (ou `SSH_PORT=...`) e o painel só para `ADMIN_IPS`.
-- Opcional: `MEDIAMTX_VERSION=vX.Y.Z` para fixar a versão (padrão: v1.21.3, a versão validada com o mediamtx.yml; download verificado por SHA-256).
-- **Atualizar:** extraia o novo tar.gz em outra pasta e rode `sudo ./deploy/scripts/update.sh`
-  (health check + rollback automático). Use `--force` para atualizar durante uma live. Se `deploy/` mudou
-  (units, nginx, mediamtx), rode `sudo ADMIN_IPS=... ./deploy/scripts/bootstrap.sh` antes (é idempotente).
-- **Rollback manual:** `sudo msh-activate --rollback`.
-
-## Opção B — Com GitHub Actions
-
-## 1. Preparar o servidor (uma vez)
-
-No servidor, como root (ou com sudo), a partir de um clone do repositório:
+No servidor:
 
 ```bash
-git clone https://github.com/SEU_USUARIO/multistream-hub.git && cd multistream-hub
-sudo ADMIN_IPS="203.0.113.10/32" \
-     OBS_IPS="203.0.113.20/32" \
-     DEPLOY_PUBKEY="$(cat msh_deploy.pub)" \
-     MEDIAMTX_VERSION=v1.21.3 \
-     ./deploy/scripts/bootstrap.sh
+sudo mkdir -p /opt/multistream-hub-src
+sudo tar -xzf ~/multistream-hub-1.0.0.tar.gz -C /opt/multistream-hub-src
+cd /opt/multistream-hub-src/multistream-hub
+sudo ADMIN_IPS="10.20.30.7/32" OBS_IPS="10.20.30.7/32" ./deploy/scripts/install.sh
 ```
 
 | Variável | Obrigatória | Descrição |
 |---|---|---|
-| `ADMIN_IPS` | sim | CIDRs com acesso ao painel (Nginx + UFW) |
-| `DEPLOY_PUBKEY` | só na Opção B | chave pública SSH do deploy |
-| `OBS_IPS` | recomendado | CIDRs que podem publicar na porta 1935; vazio = porta fechada |
-| `NODE_MAJOR` | não | padrão 24 |
-| `MEDIAMTX_VERSION` | não | padrão `v1.21.3` (validada com o `mediamtx.yml`); `latest` também funciona; download verificado por SHA-256 |
-| `SSH_PORT` | não | padrão 22 |
+| `ADMIN_IPS` | sim | IPs/CIDRs que abrem o painel (Nginx e firewall), separados por vírgula |
+| `OBS_IPS` | recomendado | IPs/CIDRs do OBS (porta 1935). Vazio = porta fechada |
+| `SSH_PORT` | se não for 22 | **Informe se o SSH usa outra porta**, senão o firewall pode bloquear seu acesso |
+| `TLS_EXTRA_SANS` | não | Nomes/IPs extras no certificado do painel (ex.: `painel.local,192.168.0.10`) |
+| `MEDIAMTX_VERSION` | não | Padrão `v1.21.3` (a validada); download conferido por SHA-256 |
 
-O bootstrap instala Node.js, FFmpeg, PostgreSQL, Nginx, MediaMTX, UFW e fail2ban; cria os usuários
-`multistream` e `msh-deploy`; gera `/etc/multistream-hub/api.env` com segredos aleatórios; instala units systemd,
-o ativador `msh-activate` e o sudoers restrito. É idempotente.
+O `install.sh` faz o bootstrap (pacotes, Node.js 24, PostgreSQL, Nginx, MediaMTX, usuários de sistema, firewall,
+fail2ban, CA própria e HTTPS, backups diários) e a primeira release. Pode ser executado de novo sem problema.
 
-> O SSH permanece aberto na porta configurada (runners do GitHub usam IPs dinâmicos). Proteções: autenticação só por chave
-> (desative senha em `sshd_config`), fail2ban e usuário de deploy sem privilégios.
-
-## 2. Configurar o GitHub
-Siga [GITHUB_SETUP.md](GITHUB_SETUP.md).
-
-## 3. Primeiro deploy
-GitHub → Actions → **Deploy** → *Run workflow* (ou push em `main`). Aprove no Environment `production`.
-Verifique no servidor:
+## 2. Primeiro acesso
 
 ```bash
-systemctl status msh-api msh-mediamtx
-curl -s http://127.0.0.1:4000/health
-journalctl -u msh-api -f
+sudo msh user add SEU_NOME --role admin     # pede a senha (Enter vazio gera uma)
+sudo msh tls ca                              # impressão digital da CA do painel
+sudo msh backup senha                        # GUARDE esta senha fora do servidor
 ```
 
-## 4. Acesso
-`http://IP_DO_SERVIDOR/` a partir de um IP da allowlist. TLS (HTTPS) é implementado na Etapa 6; até lá, acesse apenas por rede confiável/VPN.
+No computador que vai abrir o painel:
 
-## Depois de instalar
+1. Baixe `http://IP_DO_SERVIDOR/ca.crt`, confira a impressão digital com a mostrada por `msh tls ca` e instale como
+   autoridade raiz confiável (Windows: duplo clique > Instalar > Máquina local > "Autoridades de Certificação Raiz
+   Confiáveis"; macOS: Acesso às Chaves > Sistema > "Sempre confiar"; Linux: importe nas configurações do navegador).
+2. Abra `https://IP_DO_SERVIDOR/`, entre e ative o 2FA.
 
-Gere a key do OBS, cadastre os destinos e transmita: veja [OPERATION.md](OPERATION.md) (`sudo msh status`).
+## 3. Configurar a transmissão
 
-## Primeiro acesso ao painel (Etapa 6 em diante)
+1. Aba **Key do OBS** > Gerar key. No OBS: Configurações > Transmissão > Serviço Personalizado, com o servidor e a
+   chave mostrados.
+2. Aba **Destinos** > Adicionar destino (escolha a plataforma; a key fica cifrada).
+3. Aba **Teste** > teste interno de 30 s; depois, se quiser, um teste real numa live não listada.
 
-1. `sudo msh user add SEU_NOME --role admin` (cria o primeiro administrador).
-2. Instale a CA do painel no seu computador (`http://IP_DO_SERVIDOR/ca.crt`; confira com `sudo msh tls ca`).
-3. Abra `https://IP_DO_SERVIDOR/`, entre e ative o 2FA.
-4. `sudo msh doctor` para conferir a configuração de segurança.
+## 4. Conferir
+
+```bash
+sudo msh doctor        # configuração de segurança e saúde
+sudo msh acceptance    # roteiro de aceite completo, com relatório
+```
+
+## Opcional
+
+- Cópias do backup fora do servidor (OneDrive, S3, SMB, NFS…): [BACKUP.md](BACKUP.md).
+- Domínio público com Let's Encrypt: `sudo msh-tls letsencrypt painel.seudominio.com voce@email.com`.
+- SSH só com chave: em `/etc/ssh/sshd_config`, `PasswordAuthentication no` (confirme antes que a sua chave funciona).
