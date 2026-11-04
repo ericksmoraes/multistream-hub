@@ -1,6 +1,6 @@
 {
   "name": "multistream-hub",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Plataforma própria de multistreaming OBS -> RTMP/RTMPS (Linux nativo, sem Docker)",
   "license": "UNLICENSED",

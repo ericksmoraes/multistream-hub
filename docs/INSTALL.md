@@ -17,7 +17,7 @@ systemctl status msh-api msh-mediamtx
 
 - `ADMIN_IPS`: IPs que acessam o painel (Nginx + firewall). `OBS_IPS`: IPs que publicam na porta 1935 (vazio = porta fechada).
 - **Cuidado com o firewall:** o UFW libera o SSH na porta 22 (ou `SSH_PORT=...`) e o painel só para `ADMIN_IPS`.
-- Opcional: `MEDIAMTX_VERSION=vX.Y.Z` para fixar a versão (padrão: a mais recente, com SHA-256 verificado).
+- Opcional: `MEDIAMTX_VERSION=vX.Y.Z` para fixar a versão (padrão: v1.21.3, a versão validada com o mediamtx.yml; download verificado por SHA-256).
 - **Atualizar:** extraia o novo tar.gz em outra pasta e rode `sudo ./deploy/scripts/update.sh`
   (health check + rollback automático). Use `--force` para atualizar durante uma live. Se `deploy/` mudou
   (units, nginx, mediamtx), rode `sudo ADMIN_IPS=... ./deploy/scripts/bootstrap.sh` antes (é idempotente).
@@ -34,7 +34,7 @@ git clone https://github.com/SEU_USUARIO/multistream-hub.git && cd multistream-h
 sudo ADMIN_IPS="203.0.113.10/32" \
      OBS_IPS="203.0.113.20/32" \
      DEPLOY_PUBKEY="$(cat msh_deploy.pub)" \
-     MEDIAMTX_VERSION=latest \
+     MEDIAMTX_VERSION=v1.21.3 \
      ./deploy/scripts/bootstrap.sh
 ```
 
@@ -44,7 +44,7 @@ sudo ADMIN_IPS="203.0.113.10/32" \
 | `DEPLOY_PUBKEY` | só na Opção B | chave pública SSH do deploy |
 | `OBS_IPS` | recomendado | CIDRs que podem publicar na porta 1935; vazio = porta fechada |
 | `NODE_MAJOR` | não | padrão 24 |
-| `MEDIAMTX_VERSION` | não | `latest` ou tag fixa (**fixe em produção**); o download é verificado por SHA-256 |
+| `MEDIAMTX_VERSION` | não | padrão `v1.21.3` (validada com o `mediamtx.yml`); `latest` também funciona; download verificado por SHA-256 |
 | `SSH_PORT` | não | padrão 22 |
 
 O bootstrap instala Node.js, FFmpeg, PostgreSQL, Nginx, MediaMTX, UFW e fail2ban; cria os usuários
@@ -69,3 +69,7 @@ journalctl -u msh-api -f
 
 ## 4. Acesso
 `http://IP_DO_SERVIDOR/` a partir de um IP da allowlist. TLS (HTTPS) é implementado na Etapa 6; até lá, acesse apenas por rede confiável/VPN.
+
+## Depois de instalar
+
+Gere a key do OBS, cadastre os destinos e transmita: veja [OPERATION.md](OPERATION.md) (`sudo msh status`).

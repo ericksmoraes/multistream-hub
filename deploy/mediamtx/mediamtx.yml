@@ -1,30 +1,37 @@
-# MediaMTX — configuração da Etapa 1 (placeholder seguro).
-# A autenticação por stream key própria e a integração com o motor
-# são implementadas e validadas na Etapa 2.
+# MediaMTX — configuração da Etapa 2 (validada contra MediaMTX v1.21.3).
+#
+# Ingestão: o OBS publica em rtmp://IP:1935/live?user=obs&pass=<KEY>.
+# Toda autorização é decidida pela API do MultiStream Hub (autenticação HTTP em
+# 127.0.0.1:4001, só loopback). A key do OBS fica só em hash no servidor e pode
+# ser rotacionada sem reiniciar este serviço.
 
 logLevel: info
+readTimeout: 10s
+writeTimeout: 10s
 
-rtmp: yes
-rtmpAddress: :1935
+# --- Autenticação: delegada à API (inclusive leitura local e API do MediaMTX)
+authMethod: http
+authHTTPAddress: http://127.0.0.1:4001/mediamtx/auth
+authHTTPExclude: []
+
+# --- API de controle: só loopback (o motor consulta o estado da fonte)
+api: true
+apiAddress: 127.0.0.1:9997
+metrics: false
+pprof: false
+playback: false
+
+# --- Somente RTMP. Todos os outros protocolos ficam desligados.
+rtmp: true
 rtmpEncryption: "no"
+rtmpAddress: :1935
+rtsp: false
+hls: false
+webrtc: false
+srt: false
+moq: false
 
-rtsp: no
-webrtc: no
-hls: no
-srt: no
-api: no
-metrics: no
-
-# Até a Etapa 2, só localhost pode publicar/ler (evita ingestão aberta).
-authMethod: internal
-authInternalUsers:
-  - user: any
-    pass:
-    ips: ['127.0.0.1', '::1']
-    permissions:
-      - action: publish
-      - action: read
-      - action: playback
-
+# --- Um único path aceito: "live". Qualquer outro nome é recusado.
 paths:
-  all_others:
+  live:
+    source: publisher

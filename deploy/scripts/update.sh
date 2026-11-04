@@ -11,7 +11,19 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 MSH_ROOT="${MSH_ROOT:-/opt/multistream-hub}"
 ACTIVATE="${ACTIVATE:-/usr/local/sbin/msh-activate}"
 FORCE="${1:-}"
+LIVE_LOCK="${LIVE_LOCK:-/run/multistream-hub/live.lock}"
+SYNC="${SYNC:-$HERE/deploy/scripts/sync-system.sh}"
 cd "$HERE"
+
+if [ -e "$LIVE_LOCK" ] && [ "$FORCE" != "--force" ]; then
+  echo "Há transmissão ao vivo em andamento ($LIVE_LOCK). Atualize depois da live (ou use --force)." >&2
+  exit 3
+fi
+
+if [ "${MSH_TEST:-0}" != 1 ]; then
+  echo "==> Configuração do sistema"
+  "$SYNC" pre
+fi
 
 echo "==> Build"
 npm ci --no-audit --no-fund
@@ -31,3 +43,10 @@ if [ "${MSH_TEST:-0}" != 1 ]; then chown -R msh-deploy:multistream "$DEST"; fi
 echo "==> Ativando"
 # shellcheck disable=SC2086  # ACTIVATE pode conter argumentos nos testes; FORCE é vazio ou --force
 $ACTIVATE $FORCE "$NAME"
+
+if [ "${MSH_TEST:-0}" != 1 ]; then
+  echo "==> MediaMTX"
+  "$SYNC" post
+fi
+echo
+echo "Atualizado para $NAME. Estado do motor: sudo msh status"

@@ -1,6 +1,6 @@
 [Unit]
 Description=MultiStream Hub - API e motor de distribuição
-After=network-online.target postgresql.service
+After=network-online.target postgresql.service msh-mediamtx.service
 Wants=network-online.target postgresql.service
 
 [Service]
@@ -13,6 +13,8 @@ ExecStart=/usr/bin/node dist/server.js
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
+# SIGTERM vai só ao Node, que encerra cada FFmpeg de forma limpa; o que sobrar leva SIGKILL.
+KillMode=mixed
 
 # Hardening (menor privilégio)
 NoNewPrivileges=true
@@ -30,6 +32,7 @@ SystemCallArchitectures=native
 CapabilityBoundingSet=
 RuntimeDirectory=multistream-hub
 StateDirectory=multistream-hub
+StateDirectoryMode=0700
 
 [Install]
 WantedBy=multi-user.target

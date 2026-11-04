@@ -14,7 +14,7 @@ set -euo pipefail
 DEPLOY_PUBKEY="${DEPLOY_PUBKEY:-}"   # opcional: só necessária para deploy via GitHub Actions
 OBS_IPS="${OBS_IPS:-}"
 NODE_MAJOR="${NODE_MAJOR:-24}"
-MEDIAMTX_VERSION="${MEDIAMTX_VERSION:-latest}"   # recomendado fixar, ex.: v1.x.y
+MEDIAMTX_VERSION="${MEDIAMTX_VERSION:-v1.21.3}"  # versão contra a qual o mediamtx.yml foi validado
 SSH_PORT="${SSH_PORT:-22}"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -66,6 +66,7 @@ if [ ! -f "$CONF/api.env" ]; then
     sed -e "s#postgresql://multistream:CHANGE_ME@#postgresql://multistream:${DBPASS}@#" \
         -e "s#^SESSION_SECRET=.*#SESSION_SECRET=$(openssl rand -hex 32)#" \
         -e "s#^STREAM_KEY_ENCRYPTION_KEY=.*#STREAM_KEY_ENCRYPTION_KEY=$(openssl rand -hex 32)#" \
+        -e "s#^ADMIN_API_TOKEN=.*#ADMIN_API_TOKEN=$(openssl rand -hex 32)#" \
         -e "s#^ADMIN_ALLOWED_IPS=.*#ADMIN_ALLOWED_IPS=${ADMIN_IPS}#" \
         "$HERE/.env.example" > "$CONF/api.env" )
   chown root:multistream "$CONF/api.env"; chmod 640 "$CONF/api.env"
@@ -75,14 +76,15 @@ echo "==> MediaMTX (${MEDIAMTX_VERSION})"
 if [ ! -x /usr/local/bin/mediamtx ]; then
   case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) echo "arquitetura não suportada" >&2; exit 1 ;; esac
   if [ "$MEDIAMTX_VERSION" = latest ]; then
-    MEDIAMTX_VERSION="$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest | grep -m1 '"tag_name"' | cut -d'"' -f4)"
+    RELEASE_JSON="$(curl -fsSL https://api.github.com/repos/bluenviron/mediamtx/releases/latest)"
+    MEDIAMTX_VERSION="$(printf '%s' "$RELEASE_JSON" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n1)"
   fi
   BASE="https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}"
   FILE="mediamtx_${MEDIAMTX_VERSION}_linux_${ARCH}.tar.gz"
   TMP="$(mktemp -d)"
   curl -fsSL -o "$TMP/$FILE" "$BASE/$FILE"
   curl -fsSL -o "$TMP/checksums.sha256" "$BASE/checksums.sha256"
-  ( cd "$TMP" && grep " $FILE\$" checksums.sha256 | sha256sum -c - )
+  ( cd "$TMP" && awk -v f="$FILE" '{n=$2; sub(/^\*/,"",n); if (n==f) print}' checksums.sha256 | sha256sum -c - )
   tar -xzf "$TMP/$FILE" -C "$TMP" mediamtx
   install -m 755 "$TMP/mediamtx" /usr/local/bin/mediamtx
   rm -rf "$TMP"

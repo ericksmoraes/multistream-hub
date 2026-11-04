@@ -41,8 +41,8 @@ A ingestão **não** passa pelo Nginx e é liberada apenas para o IP do OBS.
 3. Health check pós-deploy; falha ⇒ **rollback automático** para a release anterior.
 4. Migrações devem ser retrocompatíveis com a release anterior (expand → migrate → contract).
 
-> Nota para a Etapa 2: reiniciar `msh-api` mata os FFmpeg filhos. Por isso o `live.lock` existe; na Etapa 2 avaliaremos
-> separar o supervisor de FFmpeg em unit própria para atualizações sem interromper lives.
+> Reiniciar `msh-api` encerra os FFmpeg filhos. Por isso o motor cria o `live.lock` durante lives e o deploy o respeita.
+> Separar o supervisor de FFmpeg em unit própria (para atualizar sem interromper lives) fica avaliado para a Etapa 7.
 
 ## Critérios de aceite — Etapa 1
 
@@ -56,3 +56,39 @@ A ingestão **não** passa pelo Nginx e é liberada apenas para o IP do OBS.
 | 6 | Credenciais apenas em GitHub Secrets (Environment `production`) | docs/GITHUB_SETUP.md |
 | 7 | Rollback manual (workflow) e automático (health check) | workflow `Rollback`; job `deploy-sim` (`scripts/test-deploy-local.sh`) simula deploy, rollback automático/manual e live lock |
 | 8 | Instalação e atualização documentadas | INSTALL, UPDATE, ROLLBACK |
+
+## Etapa 2 — ingestão e motor de distribuição
+
+```
+OBS ─RTMP:1935─▶ MediaMTX (path "live") ──────────────▶ Motor (msh-api)
+                   │ auth HTTP ─▶ 127.0.0.1:4001          │ estado da fonte ◀─ API MediaMTX 127.0.0.1:9997
+                   │ (decide a API: hash da key)          ├─ ffmpeg destino A (copy|transcode) ─▶ plataforma A
+                   ▼                                       ├─ ffmpeg destino B ─────────────────▶ plataforma B
+             só "live" existe; outros paths recusados     └─ ffmpeg destino N (1 processo por destino)
+```
+
+- **Ingestão**: o OBS publica em `rtmp://IP:1935` com a chave `live?user=obs&pass=<KEY>`. O MediaMTX consulta a
+  API a cada ação (`authMethod: http`). Publicar exige o usuário `obs` e a key, verificada contra um hash scrypt.
+  Ler o stream e usar a API do MediaMTX só é permitido a partir de loopback (o próprio motor); `playback`,
+  `metrics` e `pprof` são negados. Todos os protocolos além de RTMP estão desligados.
+- **Motor**: a cada 2 s (e a cada saída de FFmpeg) reconcilia o estado desejado: destinos habilitados ×
+  motor armado × fonte publicando. Cada destino tem um worker com backoff exponencial (1 s → 60 s; 30 s estável
+  zera o contador) e métricas do `-progress` do FFmpeg.
+- **Passthrough/transcode**: `auto` usa `-c copy` quando as trilhas são H.264 + AAC; senão libx264 + AAC
+  (keyframe a cada 2 s, bitrate configurável).
+- **Desarme automático**: fonte ausente por `DISARM_AFTER_SECONDS` (120 s) com o motor armado ⇒ desarma.
+- **Persistência**: `/var/lib/multistream-hub/engine.json` (0600, diretório 0700), escrita atômica, keys de destino
+  cifradas com AES-256-GCM (`STREAM_KEY_ENCRYPTION_KEY`). Migra para o PostgreSQL na Etapa 3.
+- **Controle**: `/api/engine/*` com `ADMIN_API_TOKEN` (provisório até a Etapa 6) e a CLI `msh` (docs/OPERATION.md).
+
+## Critérios de aceite — Etapa 2
+
+| # | Critério | Como verificar |
+|---|---|---|
+| 1 | Key errada é recusada; key certa coloca a fonte como ativa | `e2e.test` (passos 4 e 6); `engine.test` (autorização) |
+| 2 | Vários destinos recebem o mesmo sinal ao mesmo tempo | `e2e.test` (d1 e d2 prontos na "plataforma") |
+| 3 | Queda de um destino não afeta os demais; cada um reinicia sozinho | `e2e.test` (SIGKILL em d1, d2 mantém PID; d3 inalcançável em backoff); `engine.test` |
+| 4 | Stream keys nunca em logs, respostas da API ou arquivos em texto puro | `e2e.test` (varre logs, status e engine.json); `app.test`; `store.test` |
+| 5 | `live.lock` existe durante a live; o deploy respeita o bloqueio | `e2e.test`; `engine.test`; `test-deploy-local.sh` |
+| 6 | Passthrough quando compatível; transcode opcional | `ffmpeg-args.test`; `e2e.test` (d1 copy, d2 transcode) |
+| 7 | Testes automatizados, inclusive ponta a ponta com MediaMTX e FFmpeg reais | `npm test`; `scripts/test-e2e.sh`; job `e2e` |

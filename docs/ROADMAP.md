@@ -2,8 +2,8 @@
 
 Cada etapa: apresentar arquitetura → critérios de aceite → implementar → testar → documentar.
 
-1. **GitHub, estrutura, CI/CD e documentação** ✅ (este commit)
-2. Ingestão RTMP (MediaMTX + stream key própria) e motor de distribuição (FFmpeg isolado por destino)
+1. **GitHub, estrutura, CI/CD e documentação** ✅
+2. **Ingestão RTMP (MediaMTX + stream key própria) e motor de distribuição (FFmpeg isolado por destino)** ✅
 3. Gerenciamento de destinos e dashboard
 4. Link Health Check (DNS, TCP, TLS, latência; Healthy/Degraded/Unreachable/Unknown)
 5. Live Test (fonte OBS ou sintética FFmpeg; confirmação explícita para publicar em destino real)

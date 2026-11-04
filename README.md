@@ -7,8 +7,9 @@ simultaneamente para YouTube, Twitch, TikTok, Kick e qualquer destino RTMP/RTMPS
 - Node.js + TypeScript (API), React + TypeScript (painel), PostgreSQL, MediaMTX + FFmpeg, Nginx, systemd.
 - Deploy por GitHub Actions + SSH, com rollback.
 
-> **Status:** Etapa 1 concluída (repositório, CI/CD, deploy, documentação). O código de produto
-> (ingestão, motor, painel, health check, live test) começa na Etapa 2. Veja [docs/ROADMAP.md](docs/ROADMAP.md).
+> **Status:** Etapas 1 e 2 concluídas: infraestrutura e deploy; ingestão RTMP com key própria e motor com um
+> FFmpeg por destino, operado pela CLI `msh` ([docs/OPERATION.md](docs/OPERATION.md)). Painel na Etapa 3.
+> Veja [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Arquitetura (resumo)
 
@@ -36,6 +37,7 @@ scripts/         github-setup.sh (cria repo, branches, proteções, secrets)
 nvm use            # Node 24 (.nvmrc)
 npm ci
 npm run ci         # lint + typecheck + testes + build
+bash scripts/test-e2e.sh   # ponta a ponta com MediaMTX e FFmpeg reais (precisa de ffmpeg)
 npm run dev -w @msh/web
 npm start -w @msh/api   # após build
 cp .env.example .env    # nunca versionar o .env
@@ -51,6 +53,7 @@ cp .env.example .env    # nunca versionar o .env
 |---|---|
 | [GITHUB_SETUP](docs/GITHUB_SETUP.md) | Criar repo, branches, proteções, secrets |
 | [INSTALL](docs/INSTALL.md) | Instalar no servidor (a partir do tar.gz ou via GitHub Actions) |
+| [OPERATION](docs/OPERATION.md) | Key do OBS, destinos, armar/desarmar, diagnóstico |
 | [UPDATE](docs/UPDATE.md) | Atualizações |
 | [ROLLBACK](docs/ROLLBACK.md) | Reverter versão |
 | [SECURITY](docs/SECURITY.md) | Segredos, acessos e modelo de ameaças |

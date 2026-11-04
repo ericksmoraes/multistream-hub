@@ -8,6 +8,11 @@ T="$(mktemp -d)"
 trap 'if [ -f "$T/pid" ]; then kill "$(cat "$T/pid")" 2>/dev/null || true; fi; rm -rf "$T"' EXIT
 export MSH_ROOT="$T/opt" MSH_TEST=1 HEALTH_URL=http://127.0.0.1:4999/health HEALTH_TIMEOUT=6 LIVE_LOCK="$T/live.lock"
 mkdir -p "$MSH_ROOT/releases"
+# Ambiente mínimo da API (Etapa 2): token, chave de criptografia e diretórios temporários.
+ADMIN_API_TOKEN="$(printf 't%.0s' {1..40})"; STREAM_KEY_ENCRYPTION_KEY="$(printf 'ab%.0s' {1..32})"
+export ADMIN_API_TOKEN STREAM_KEY_ENCRYPTION_KEY \
+  ENGINE_DATA_DIR="$T/data" LIVE_LOCK_PATH="$T/api-live.lock" MEDIAMTX_AUTH_PORT=4998 \
+  MEDIAMTX_API_URL=http://127.0.0.1:1 MSH_SILENT=1
 
 cat > "$T/systemctl" <<FAKE
 #!/usr/bin/env bash
