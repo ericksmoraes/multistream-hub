@@ -145,6 +145,32 @@ async function main(argv: string[]): Promise<void> {
     return;
   }
   if (cmd === "test") return runTest(sub, rest);
+  if (cmd === "user") return runUser(sub, rest);
+  if (cmd === "audit-note" && sub) { await call("POST", "/admin/audit/note", { action: sub }); return; }
+  if (cmd === "sessions") {
+    if (sub === "encerrar" && rest[0]) { await call("DELETE", `/admin/sessions/${rest[0]}`); return void console.log("Sessão encerrada."); }
+    type S = { id: string; username: string; ip: string | null; lastSeenAt: string; createdAt: string };
+    const list = (await call("GET", "/admin/sessions")) as S[];
+    if (!list.length) return void console.log("Nenhuma sessão aberta no painel.");
+    for (const x of list) console.log(`${x.id}  ${x.username.padEnd(16)} ${String(x.ip ?? "-").padEnd(16)} ativa em ${new Date(x.lastSeenAt).toLocaleString("pt-BR")}`);
+    return;
+  }
+  if (cmd === "audit") {
+    if (sub === "verify") {
+      const v = (await call("GET", "/admin/audit/verify")) as { ok: boolean; count: number; brokenAt: number | null };
+      if (v.ok) return void console.log(`Auditoria íntegra: ${v.count} registro(s), cadeia de hashes conferida.`);
+      process.exitCode = 1;
+      return void console.log(`ATENÇÃO: a cadeia está quebrada no registro #${v.brokenAt}. Algum registro foi alterado ou apagado fora do sistema.`);
+    }
+    const f = flags(sub ? [sub, ...rest] : rest);
+    const q = new URLSearchParams({ limit: String(f.limite ?? 30) });
+    if (typeof f.usuario === "string") q.set("actor", f.usuario);
+    if (typeof f.acao === "string") q.set("action", f.acao);
+    type A = { id: number; at: string; actor: string; ip: string | null; action: string; target: string | null; result: string };
+    for (const a of ((await call("GET", `/admin/audit?${q}`)) as A[]).reverse())
+      console.log(`#${String(a.id).padEnd(5)} ${new Date(a.at).toLocaleString("pt-BR")}  ${a.actor.padEnd(14)} ${String(a.ip ?? "").padEnd(15)} ${a.result.padEnd(6)} ${a.action}${a.target ? ` [${a.target}]` : ""}`);
+    return;
+  }
   if (cmd === "check") {
     const target = sub;
     const show = (name: string, h: Health) => {
@@ -330,6 +356,51 @@ async function runTest(sub: string | undefined, rest: string[]): Promise<void> {
     const left = cur.current.endsAt ? Math.max(0, Math.round((Date.parse(cur.current.endsAt) - Date.now()) / 1000)) : null;
     console.log(`  ${cur.current.phase === "starting" ? "preparando a fonte..." : `faltam ${left}s`}  ${cur.current.targets.map((t) => `${t.name}: ${t.worker?.state ?? "-"}${t.worker?.bitrateKbps ? ` ${t.worker.bitrateKbps} kbps` : ""}`).join(" | ")}`);
   }
+}
+
+async function readNewPassword(): Promise<string> {
+  if (!process.stdin.isTTY) return (await readSecret("")).trim();
+  const a = await readSecret("Senha (mínimo 12 caracteres; Enter vazio gera uma): ");
+  if (!a) return "";
+  const b = await readSecret("Repita a senha: ");
+  if (a !== b) throw new Error("as senhas não conferem");
+  return a;
+}
+
+async function runUser(sub: string | undefined, rest: string[]): Promise<void> {
+  type U = { id: string; username: string; role: string; totpEnabled: boolean; disabled: boolean; locked: boolean; lastLoginAt: string | null };
+  const ROLE: Record<string, string> = { admin: "admin", operator: "operador", viewer: "leitura" };
+  const find = async (name: string | undefined): Promise<U> => {
+    const u = ((await call("GET", "/admin/users")) as U[]).find((x) => x.username === name?.toLowerCase());
+    if (!u) throw new Error(`usuário não encontrado: ${name ?? ""}`);
+    return u;
+  };
+  const showPw = (pw: string | null) => { if (pw) console.log(`Senha gerada (mostrada só agora): ${pw}`); };
+  switch (sub) {
+    case undefined:
+    case "list": {
+      const list = (await call("GET", "/admin/users")) as U[];
+      if (!list.length) return void console.log("Nenhum usuário. Crie o primeiro admin: sudo msh user add NOME --role admin");
+      for (const u of list) console.log(`${u.username.padEnd(20)} ${ROLE[u.role]?.padEnd(9)} 2FA:${u.totpEnabled ? "sim" : "não"}${u.disabled ? "  DESATIVADO" : ""}${u.locked ? "  BLOQUEADO" : ""}  último login: ${u.lastLoginAt ? new Date(u.lastLoginAt).toLocaleString("pt-BR") : "nunca"}`);
+      return;
+    }
+    case "add": {
+      const f = flags(rest.slice(1));
+      const password = await readNewPassword();
+      const r = (await call("POST", "/admin/users", { username: rest[0], role: f.role ?? "viewer", ...(password ? { password } : {}) })) as { user: U; generatedPassword: string | null };
+      console.log(`Usuário ${r.user.username} criado (${ROLE[r.user.role]}).`);
+      showPw(r.generatedPassword);
+      if (r.user.role === "admin") console.log("No primeiro login, o painel pede para ativar o 2FA (obrigatório para admin).");
+      return;
+    }
+    case "role": { const u = await find(rest[0]); await call("PATCH", `/admin/users/${u.id}`, { role: rest[1] }); return void console.log("Papel alterado (vale a partir do próximo login)."); }
+    case "disable": case "enable": { const u = await find(rest[0]); await call("PATCH", `/admin/users/${u.id}`, { disabled: sub === "disable" }); return void console.log(sub === "disable" ? "Usuário desativado e desconectado." : "Usuário reativado."); }
+    case "unlock": { const u = await find(rest[0]); await call("PATCH", `/admin/users/${u.id}`, { unlock: true }); return void console.log("Usuário desbloqueado."); }
+    case "passwd": { const u = await find(rest[0]); const r = (await call("PATCH", `/admin/users/${u.id}`, { resetPassword: true })) as { generatedPassword: string }; showPw(r.generatedPassword); return; }
+    case "reset-2fa": { const u = await find(rest[0]); await call("PATCH", `/admin/users/${u.id}`, { reset2fa: true }); return void console.log("2FA removido; será pedido de novo no próximo login (admin)."); }
+    case "rm": { const u = await find(rest[0]); await call("DELETE", `/admin/users/${u.id}`); return void console.log("Usuário removido."); }
+  }
+  throw new Error("subcomando de user desconhecido (veja: msh help)");
 }
 
 main(process.argv.slice(2)).catch((e: unknown) => {

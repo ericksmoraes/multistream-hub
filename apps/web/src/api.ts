@@ -149,3 +149,24 @@ export function host(url: string): string {
     return url;
   }
 }
+
+export type Role = "admin" | "operator" | "viewer";
+export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", operator: "Operador", viewer: "Leitura" };
+export const can = (role: Role, need: Role) => ({ viewer: 1, operator: 2, admin: 3 })[role] >= ({ viewer: 1, operator: 2, admin: 3 })[need];
+export interface PanelUser {
+  id: string;
+  username: string;
+  role: Role;
+  totpEnabled: boolean;
+  disabled: boolean;
+  locked: boolean;
+  lastLoginAt: string | null;
+  createdAt: string;
+}
+export interface Me {
+  authenticated: boolean;
+  setupRequired: boolean;
+  user?: PanelUser;
+  mustEnroll2fa?: boolean;
+  session?: { idleMinutes: number; maxHours: number };
+}

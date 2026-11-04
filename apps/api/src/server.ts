@@ -11,6 +11,10 @@ import { mediamtxProbe } from "./engine/mediamtx.js";
 import { HealthMonitor, MemoryHealthRepo, type HealthRepo } from "./engine/health.js";
 import { PgHealthRepo } from "./db/health-repo.js";
 import { PgLiveTestRepo } from "./db/livetest-repo.js";
+import { AuthService } from "./auth/service.js";
+import type { AuditRepo, UserRepo } from "./auth/types.js";
+import { MemoryAuditRepo, PgAuditRepo } from "./db/audit.js";
+import { MemoryUserRepo, PgUserRepo } from "./db/users.js";
 import { LiveTestRunner, MemoryLiveTestRepo, type LiveTestRepo } from "./engine/livetest.js";
 import { EngineStore } from "./engine/store.js";
 import type { HistorySink, Store } from "./engine/types.js";
@@ -38,6 +42,8 @@ async function main(): Promise<void> {
   let sessions: AdminSessions;
   let healthRepo: HealthRepo;
   let testRepo: LiveTestRepo;
+  let users: UserRepo;
+  let audit: AuditRepo;
   const pool = cfg.databaseUrl ? createPool(cfg.databaseUrl) : null;
 
   if (pool) {
@@ -54,6 +60,11 @@ async function main(): Promise<void> {
     const tr = new PgLiveTestRepo(pool);
     await tr.startup();
     testRepo = tr;
+    users = new PgUserRepo(pool);
+    const au = new PgAuditRepo(pool);
+    const pruned = await au.prune(Number(process.env.AUDIT_RETENTION_DAYS) || 365);
+    if (pruned) await au.append({ actor: "sistema", action: "audit.prune", result: "ok", details: { removed: pruned } });
+    audit = au;
     log("info", "storage", { backend: "postgresql" });
   } else {
     store = new EngineStore(cfg.dataDir, box);
@@ -61,6 +72,8 @@ async function main(): Promise<void> {
     sessions = new MemoryAdminSessions();
     healthRepo = new MemoryHealthRepo();
     testRepo = new MemoryLiveTestRepo();
+    users = new MemoryUserRepo();
+    audit = new MemoryAuditRepo();
     log("warn", "storage", { backend: "arquivo (DATABASE_URL não definido: só para desenvolvimento)" });
   }
 
@@ -93,10 +106,14 @@ async function main(): Promise<void> {
   });
   engine.attachTestStatus(() => tests.status());
 
-  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, history, health, tests });
-  const auth = buildAuthServer(engine);
+  const auth = new AuthService(users, sessions, box);
+  if (await auth.setupRequired()) log("warn", "nenhum usuário do painel: crie o primeiro admin com 'sudo msh user add NOME --role admin'");
+  await audit.append({ actor: "sistema", action: "service.start", result: "ok", details: { version } });
+
+  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, users, auth, audit, history, health, tests });
+  const mtxAuth = buildAuthServer(engine);
   api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
-  auth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
+  mtxAuth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
   engine.start();
 
   let closing = false;
@@ -111,7 +128,7 @@ async function main(): Promise<void> {
         await engine.stop();
         api.closeAllConnections();
         api.close();
-        auth.close();
+        mtxAuth.close();
         if (history instanceof PgHistory) await history.flush();
         await pool?.end();
       })().finally(() => process.exit(0));

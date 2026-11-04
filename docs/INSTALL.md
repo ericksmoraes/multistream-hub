@@ -73,3 +73,10 @@ journalctl -u msh-api -f
 ## Depois de instalar
 
 Gere a key do OBS, cadastre os destinos e transmita: veja [OPERATION.md](OPERATION.md) (`sudo msh status`).
+
+## Primeiro acesso ao painel (Etapa 6 em diante)
+
+1. `sudo msh user add SEU_NOME --role admin` (cria o primeiro administrador).
+2. Instale a CA do painel no seu computador (`http://IP_DO_SERVIDOR/ca.crt`; confira com `sudo msh tls ca`).
+3. Abra `https://IP_DO_SERVIDOR/`, entre e ative o 2FA.
+4. `sudo msh doctor` para conferir a configuração de segurança.

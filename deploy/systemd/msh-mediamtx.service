@@ -25,6 +25,18 @@ RestrictNamespaces=true
 LockPersonality=true
 SystemCallArchitectures=native
 CapabilityBoundingSet=
+AmbientCapabilities=
+# Etapa 6: hardening adicional
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+ProtectProc=invisible
+ProtectHostname=true
+ProtectClock=true
+ProtectKernelLogs=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RemoveIPC=true
+UMask=0077
 
 # O deploy NUNCA reinicia este serviço (interromperia uma live em andamento).
 

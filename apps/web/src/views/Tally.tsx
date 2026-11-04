@@ -1,9 +1,11 @@
 import { useState } from "react";
 import { api, duration, type Status } from "../api";
+import { useCan } from "../role";
 
 /** A faixa de "tally" do topo: diz, de longe, se está no ar. */
 export function Tally({ status, connected }: { status: Status | null; connected: boolean }) {
   const [busy, setBusy] = useState(false);
+  const can = useCan();
   if (!status) return <header className="tally tally-off"><div className="tally-state">Sem conexão com o motor</div></header>;
 
   const { armed, live, source } = status;
@@ -43,9 +45,11 @@ export function Tally({ status, connected }: { status: Status | null; connected:
         {testing && <div><dt>Teste</dt><dd><a href="#teste">{testing.targets.map((t) => t.name).join(", ")}</a></dd></div>}
         {!connected && <div><dt>Painel</dt><dd>reconectando…</dd></div>}
       </dl>
-      <button className={armed ? "tally-btn stop" : "tally-btn go"} onClick={() => void toggle()} disabled={busy}>
-        {armed ? "Desarmar" : "Armar"}
-      </button>
+      {can("operator") && (
+        <button className={armed ? "tally-btn stop" : "tally-btn go"} onClick={() => void toggle()} disabled={busy}>
+          {armed ? "Desarmar" : "Armar"}
+        </button>
+      )}
     </header>
   );
 }

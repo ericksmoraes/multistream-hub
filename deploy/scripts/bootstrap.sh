@@ -101,16 +101,11 @@ systemctl enable msh-mediamtx.service msh-api.service
 systemctl restart msh-mediamtx.service
 # msh-api inicia no primeiro deploy (ainda não existe release).
 
-echo "==> Nginx (allowlist de IPs)"
-{
-  IFS=',' read -ra IPS <<< "$ADMIN_IPS"
-  for ip in "${IPS[@]}"; do echo "allow ${ip// /};"; done
-  echo "deny all;"
-} > /etc/nginx/msh-allowlist.conf
-install -m 644 "$HERE/deploy/nginx/multistream-hub.conf" /etc/nginx/sites-available/multistream-hub.conf
-ln -sfn /etc/nginx/sites-available/multistream-hub.conf /etc/nginx/sites-enabled/multistream-hub.conf
+echo "==> Nginx (HTTPS com CA própria, allowlist de IPs)"
+install -d -m 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
 rm -f /etc/nginx/sites-enabled/default
-nginx -t && systemctl reload nginx
+# O sync-system configura TLS, Nginx, fail2ban e atualizações automáticas (o mesmo passo roda em cada update.sh).
+"$HERE/deploy/scripts/sync-system.sh" pre
 
 echo "==> Firewall (UFW)"
 ufw --force reset >/dev/null

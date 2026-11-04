@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCan } from "../role";
 import { api, when, type CheckResult, type Destination, type Health, type HealthPoint, type HealthStatus } from "../api";
 
 const LABEL: Record<HealthStatus, string> = { healthy: "Link ok", degraded: "Link com alerta", unreachable: "Link fora", unknown: "Link não verificado" };
@@ -56,6 +57,7 @@ export function HealthDetail({ d, onClose }: { d: Destination; onClose: () => vo
   const [points, setPoints] = useState<HealthPoint[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const can = useCan();
   const h = d.health;
 
   const load = () => api<HealthPoint[]>("GET", `/engine/destinations/${d.id}/checks?hours=24`).then(setPoints).catch(() => undefined);
@@ -78,7 +80,7 @@ export function HealthDetail({ d, onClose }: { d: Destination; onClose: () => vo
       <div className="section-head">
         <h3>{d.name} <HealthBadge h={h} /></h3>
         <div className="form-actions">
-          <button onClick={() => void check()} disabled={busy || h?.source === "live"}>{busy ? "Verificando…" : "Verificar agora"}</button>
+          {can("operator") && <button onClick={() => void check()} disabled={busy || h?.source === "live"}>{busy ? "Verificando…" : "Verificar agora"}</button>}
           <button onClick={onClose}>Fechar</button>
         </div>
       </div>

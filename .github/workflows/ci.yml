@@ -75,6 +75,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: npm ci
       - run: bash scripts/test-e2e.sh
+      - run: sudo apt-get install -y nginx && npm run build && bash scripts/test-nginx.sh
 
   shellcheck:
     name: shellcheck

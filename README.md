@@ -7,7 +7,7 @@ simultaneamente para YouTube, Twitch, TikTok, Kick e qualquer destino RTMP/RTMPS
 - Node.js + TypeScript (API), React + TypeScript (painel), PostgreSQL, MediaMTX + FFmpeg, Nginx, systemd.
 - Deploy por GitHub Actions + SSH, com rollback.
 
-> **Status:** Etapas 1 a 5 concluídas: infraestrutura e deploy; ingestão RTMP com key própria e motor com um
+> **Status:** Etapas 1 a 6 concluídas (inclui usuários com 2FA, HTTPS e auditoria): infraestrutura e deploy; ingestão RTMP com key própria e motor com um
 > FFmpeg por destino; destinos e histórico no PostgreSQL e painel web; Link Health Check; Live Test e catálogo
 > das principais plataformas ([docs/OPERATION.md](docs/OPERATION.md)).
 > Veja [docs/ROADMAP.md](docs/ROADMAP.md).

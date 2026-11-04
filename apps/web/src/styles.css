@@ -205,3 +205,20 @@ button.link-plain { border: 0; background: none; padding: 0; }
 .running { max-width: 900px; }
 .running .row { grid-template-columns: minmax(10rem, 1.3fr) minmax(8rem, .8fr) 2fr; }
 .running .form-actions { margin-top: 1rem; }
+
+/* ---------- Etapa 6: contas, usuários e auditoria */
+.nav .who { margin-left: auto; white-space: nowrap; padding: 0 .6rem; }
+.nav .who + .link { margin-left: 0; }
+.login.wide { max-width: 560px; }
+.cmd { background: var(--panel); padding: .7rem .9rem; border-left: 3px solid var(--ink); overflow-x: auto; }
+.twofa ol { padding-left: 1.2rem; }
+.qr { display: block; margin: .8rem 0; background: #fff; padding: 8px; border-radius: 6px; image-rendering: pixelated; }
+.ok { color: var(--ok); }
+.account, .users { display: grid; gap: 2rem; }
+.big { display: block; font-size: 1.15rem; margin: .5rem 0 .8rem; overflow-wrap: anywhere; }
+a.button { display: inline-block; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: .4rem .8rem; text-decoration: none; }
+.filters { margin: .5rem 0 1rem; align-items: end; }
+.filters label { flex: 0 1 16rem; display: grid; gap: .3rem; font-weight: 600; }
+.audit tr.r-denied td:last-child { color: var(--armed); }
+.audit tr.r-error td:last-child { color: var(--live); }
+.users .list select { width: auto; }

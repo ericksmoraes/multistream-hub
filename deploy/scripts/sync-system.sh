@@ -37,11 +37,52 @@ if [ "$PHASE" = pre ]; then
   ensure_env PUBLIC_RTMP_URL "rtmp://$(hostname -I | awk '{print $1}'):1935"
   chown root:multistream "$ENV_FILE"; chmod 640 "$ENV_FILE"
 
+  # --- Etapa 6: TLS, Nginx (HTTPS), fail2ban, atualizações automáticas
+  install_if_changed "$HERE/deploy/scripts/tls.sh" /usr/local/sbin/msh-tls 755 || true
+  install_if_changed "$HERE/deploy/scripts/msh-doctor.sh" /usr/local/sbin/msh-doctor 755 || true
+  /usr/local/sbin/msh-tls internal
+  /usr/local/sbin/msh-tls renew
+  ADMIN_IPS_ENV="$(grep '^ADMIN_ALLOWED_IPS=' "$ENV_FILE" | cut -d= -f2- || true)"
+  if [ -n "$ADMIN_IPS_ENV" ]; then
+    {
+      IFS=',' read -ra IPS <<< "$ADMIN_IPS_ENV"
+      for ip in "${IPS[@]}"; do echo "allow ${ip// /};"; done
+      echo "deny all;"
+    } > /tmp/msh-allowlist.conf
+    install_if_changed /tmp/msh-allowlist.conf /etc/nginx/msh-allowlist.conf 644 || true
+    rm -f /tmp/msh-allowlist.conf
+  fi
+  NGINX_CHANGED=0
+  cp -p /etc/nginx/sites-available/multistream-hub.conf /tmp/msh-nginx.bak 2>/dev/null || true
+  if install_if_changed "$HERE/deploy/nginx/multistream-hub.conf" /etc/nginx/sites-available/multistream-hub.conf 644; then NGINX_CHANGED=1; fi
+  if install_if_changed "$HERE/deploy/nginx/msh-proxy.conf" /etc/nginx/msh-proxy.conf 644; then NGINX_CHANGED=1; fi
+  ln -sfn /etc/nginx/sites-available/multistream-hub.conf /etc/nginx/sites-enabled/multistream-hub.conf
+  rm -f /etc/nginx/sites-enabled/default   # servidor dedicado: o site padrão disputaria as portas 80/443
+  install -d -m 755 /var/www/msh-acme
+  if [ "$NGINX_CHANGED" = 1 ]; then
+    if nginx -t 2>/tmp/msh-nginx-test.log; then
+      systemctl reload nginx; say "Nginx recarregado (HTTPS)"
+    else
+      cat /tmp/msh-nginx-test.log >&2
+      [ -f /tmp/msh-nginx.bak ] && install -m 644 /tmp/msh-nginx.bak /etc/nginx/sites-available/multistream-hub.conf
+      echo "ERRO: configuração do Nginx inválida; a anterior foi mantida." >&2; exit 1
+    fi
+  fi
+  F2B=0
+  if install_if_changed "$HERE/deploy/fail2ban/msh-panel.conf" /etc/fail2ban/filter.d/msh-panel.conf 644; then F2B=1; fi
+  if install_if_changed "$HERE/deploy/fail2ban/msh-panel.local" /etc/fail2ban/jail.d/msh-panel.local 644; then F2B=1; fi
+  if [ "$F2B" = 1 ]; then systemctl reload fail2ban 2>/dev/null || systemctl restart fail2ban 2>/dev/null || true; fi
+  if ! dpkg -s unattended-upgrades >/dev/null 2>&1; then apt-get install -y unattended-upgrades >/dev/null 2>&1 || say "AVISO: não foi possível instalar unattended-upgrades"; fi
+  printf 'APT::Periodic::Update-Package-Lists "1";\nAPT::Periodic::Unattended-Upgrade "1";\n' > /tmp/20auto-upgrades
+  install_if_changed /tmp/20auto-upgrades /etc/apt/apt.conf.d/20auto-upgrades 644 || true
+  rm -f /tmp/20auto-upgrades
+
   UNITS_CHANGED=0
-  for u in "$HERE"/deploy/systemd/msh-*.service; do
+  for u in "$HERE"/deploy/systemd/msh-*.service "$HERE"/deploy/systemd/msh-*.timer; do
     if install_if_changed "$u" "/etc/systemd/system/$(basename "$u")" 644; then UNITS_CHANGED=1; fi
   done
   if [ "$UNITS_CHANGED" = 1 ]; then systemctl daemon-reload; fi
+  systemctl enable --now msh-tls-renew.timer >/dev/null 2>&1 || true
   install_if_changed "$HERE/deploy/scripts/msh-activate.sh" /usr/local/sbin/msh-activate 755 || true
   install_if_changed "$HERE/deploy/scripts/msh-cli.sh" /usr/local/sbin/msh 755 || true
   if install_if_changed "$HERE/deploy/sudoers/msh-deploy" /etc/sudoers.d/msh-deploy 440; then visudo -cf /etc/sudoers.d/msh-deploy; fi

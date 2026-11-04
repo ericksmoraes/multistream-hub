@@ -1,11 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, host, type Destination, type Mode, type Platform, type Status } from "../api";
 import { HealthBadge, HealthDetail } from "./Health";
+import { useCan } from "../role";
 
 export function Destinations({ status }: { status: Status }) {
   const [editing, setEditing] = useState<Destination | "new" | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const can = useCan();
   const detailDest = status.destinations.find((d) => d.id === detail) ?? null;
 
   async function checkAll() {
@@ -36,8 +38,8 @@ export function Destinations({ status }: { status: Status }) {
       <div className="section-head">
         <h2>Destinos</h2>
         <div className="form-actions">
-          <button onClick={() => void checkAll()} disabled={checking || !status.destinations.length}>{checking ? "Verificando…" : "Verificar todos os links"}</button>
-          <button className="primary" onClick={() => setEditing("new")}>Adicionar destino</button>
+          {can("operator") && <button onClick={() => void checkAll()} disabled={checking || !status.destinations.length}>{checking ? "Verificando…" : "Verificar todos os links"}</button>}
+          {can("admin") && <button className="primary" onClick={() => setEditing("new")}>Adicionar destino</button>}
         </div>
       </div>
       {!status.destinations.length ? <p className="notice">Nenhum destino ainda.</p> : (
@@ -53,8 +55,8 @@ export function Destinations({ status }: { status: Status }) {
                 <td><button className="link-plain" onClick={() => setDetail(detail === d.id ? null : d.id)}><HealthBadge h={d.health} /></button></td>
                 <td className="actions">
                   <button onClick={() => setDetail(detail === d.id ? null : d.id)}>Saúde</button>
-                  <button onClick={() => setEditing(d)}>Editar</button>
-                  <button className="danger" onClick={() => void remove(d)}>Remover</button>
+                  {can("admin") && <button onClick={() => setEditing(d)}>Editar</button>}
+                  {can("admin") && <button className="danger" onClick={() => void remove(d)}>Remover</button>}
                 </td>
               </tr>
             ))}

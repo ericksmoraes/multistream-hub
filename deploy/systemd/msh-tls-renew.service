@@ -1,0 +1,6 @@
+[Unit]
+Description=MultiStream Hub - renovação do certificado do painel
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/msh-tls renew

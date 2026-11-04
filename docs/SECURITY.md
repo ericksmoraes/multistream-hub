@@ -9,7 +9,9 @@
 - **Runtime**: usuário `multistream` sem login; units com `NoNewPrivileges`, `ProtectSystem=strict`, etc.
 - **Rede**: UFW deny-by-default; painel só para `ADMIN_IPS` (UFW + Nginx); ingestão 1935 só para `OBS_IPS`; fail2ban no SSH.
 - **API de controle**: `/api/engine/*` exige `ADMIN_API_TOKEN` (CLI, comparação em tempo constante) ou sessão do painel, além da allowlist de IPs do Nginx.
-- **Painel (provisório até a Etapa 6)**: login com o `ADMIN_API_TOKEN`; sessão de 12 h em cookie `HttpOnly; SameSite=Strict` (`Secure` quando atrás de HTTPS); no banco só o SHA-256 da sessão; mutações exigem `X-MSH-CSRF: 1`; 5 erros de login por minuto bloqueiam o IP. **Sem TLS até a Etapa 6**: o cookie trafega em texto na rede, então use o painel só pela rede interna.
+- **Painel (Etapa 6)**: usuários com senha scrypt e papéis; 2FA TOTP obrigatório para admin; bloqueio por usuário (5 erros, 15 min), por IP (API e Nginx) e fail2ban; sessões com 30 min de inatividade e 12 h no total; cookie `HttpOnly; SameSite=Strict; Secure`; CSRF por Origin + cabeçalho; HTTPS obrigatório (TLS 1.2+, HSTS) com CA própria ou Let's Encrypt; CSP restrita e cabeçalhos de segurança.
+- **Auditoria**: toda ação que altera algo, com hash encadeado (`msh audit verify`); retenção de 1 ano.
+- **CA própria**: a chave da CA (`/etc/multistream-hub/tls/ca.key`, 600) assina o certificado do painel. Quem a obtiver pode se passar pelo painel para quem confia nela: faça backup cifrado e não a copie para outros lugares. Confira a impressão digital (`msh tls ca`) antes de instalar o `ca.crt` num computador.
 - **Link Health Check**: conexões de saída só para os hosts cadastrados como destino; envia apenas o C0+C1 do handshake RTMP (nunca app, key ou publish); TLS validado com a cadeia do sistema (`rejectUnauthorized`).
 - **Live Test**: publicação real só com o nome do destino digitado (validado na API); path `test` do MediaMTX só aceita publicação do próprio servidor com credencial de uso único; nunca roda com o motor armado.
 - **Backup**: o banco guarda as keys cifradas; sem o `STREAM_KEY_ENCRYPTION_KEY` (em `api.env`) elas não podem ser recuperadas. Faça backup dos dois, separadamente.

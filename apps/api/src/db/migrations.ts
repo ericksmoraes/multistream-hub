@@ -95,4 +95,47 @@ CREATE TABLE live_tests (
 CREATE INDEX live_tests_started_idx ON live_tests (started_at DESC);
 `,
   },
+  {
+    id: "004_etapa6_usuarios_auditoria",
+    sql: `
+CREATE TABLE users (
+  id                  uuid PRIMARY KEY,
+  username            text NOT NULL UNIQUE CHECK (username ~ '^[a-z0-9][a-z0-9._-]{1,31}$'),
+  password_hash       text NOT NULL CHECK (password_hash LIKE 'scrypt:%'),
+  role                text NOT NULL CHECK (role IN ('admin','operator','viewer')),
+  totp_secret_enc     text,
+  totp_pending_enc    text,
+  totp_last_step      bigint,
+  disabled            boolean NOT NULL DEFAULT false,
+  failed_logins       integer NOT NULL DEFAULT 0,
+  locked_until        timestamptz,
+  password_changed_at timestamptz NOT NULL DEFAULT now(),
+  last_login_at       timestamptz,
+  created_at          timestamptz NOT NULL DEFAULT now(),
+  updated_at          timestamptz NOT NULL DEFAULT now()
+);
+-- Sessões do login provisório (token) deixam de valer: todos entram de novo com usuário e senha.
+DELETE FROM admin_sessions;
+ALTER TABLE admin_sessions ADD COLUMN user_id uuid REFERENCES users(id) ON DELETE CASCADE;
+ALTER TABLE admin_sessions ADD COLUMN user_agent text;
+CREATE INDEX admin_sessions_user_idx ON admin_sessions (user_id);
+
+-- Auditoria só de acréscimo; cada linha guarda o hash da anterior (adulteração detectável).
+CREATE TABLE audit_log (
+  id        bigserial PRIMARY KEY,
+  at        timestamptz NOT NULL DEFAULT now(),
+  actor     text NOT NULL,
+  role      text,
+  ip        text,
+  action    text NOT NULL,
+  target    text,
+  result    text NOT NULL CHECK (result IN ('ok','denied','error')),
+  details   jsonb NOT NULL DEFAULT '{}',
+  prev_hash text NOT NULL,
+  hash      text NOT NULL UNIQUE
+);
+CREATE INDEX audit_log_at_idx ON audit_log (at DESC);
+CREATE INDEX audit_log_actor_idx ON audit_log (actor, at DESC);
+`,
+  },
 ];

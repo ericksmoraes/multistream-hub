@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useCan } from "../role";
 import { api, ApiError, duration, when, type Destination, type Status, type TestOutput, type TestReport } from "../api";
 
 const VERDICT: Record<string, string> = { aprovado: "Aprovado", alertas: "Com alertas", reprovado: "Reprovado" };
@@ -15,6 +16,7 @@ export function LiveTest({ status }: { status: Status }) {
   const [last, setLast] = useState<TestReport | null>(null);
   const [past, setPast] = useState<TestReport[]>([]);
   const t = status.test;
+  const can = useCan();
 
   const load = () => {
     api<{ last: TestReport | null }>("GET", "/engine/tests/current").then((r) => setLast(r.last)).catch(() => undefined);
@@ -85,7 +87,7 @@ export function LiveTest({ status }: { status: Status }) {
                     <select value={c.output} onChange={(e) => set(d, { output: e.target.value as TestOutput, confirm: "" })} aria-label={`Saída de ${d.name}`}>
                       <option value="internal">{OUTPUT.internal}</option>
                       {d.platform === "twitch" && <option value="twitch_bandwidth">{OUTPUT.twitch_bandwidth}</option>}
-                      <option value="real">{OUTPUT.real}</option>
+                      {can("admin") && <option value="real">{OUTPUT.real}</option>}
                     </select>
                   )}
                   {c.on && c.output === "real" && (
@@ -103,7 +105,8 @@ export function LiveTest({ status }: { status: Status }) {
           </fieldset>
           {error && <p className="error" role="alert">{error}</p>}
           <div className="form-actions">
-            <button className="primary" disabled={busy || status.armed || !picked.length || missingConfirm.length > 0 || (source === "obs" && !status.source.ready)} onClick={() => void start()}>
+            {!can("operator") && <p className="muted">Seu papel é só de leitura: os testes são iniciados por operadores ou administradores.</p>}
+            <button className="primary" disabled={!can("operator") || busy || status.armed || !picked.length || missingConfirm.length > 0 || (source === "obs" && !status.source.ready)} onClick={() => void start()}>
               Iniciar teste
             </button>
           </div>
@@ -165,7 +168,7 @@ function Running({ t }: { t: NonNullable<Status["test"]> }) {
           </li>
         ))}
       </ul>
-      <div className="form-actions"><button className="danger" disabled={busy} onClick={() => void cancel()}>Cancelar teste</button></div>
+      <CancelButton busy={busy} onCancel={() => void cancel()} />
     </section>
   );
 }
@@ -197,4 +200,10 @@ function Report({ r, title }: { r: TestReport; title: string }) {
       </table>
     </section>
   );
+}
+
+function CancelButton({ busy, onCancel }: { busy: boolean; onCancel: () => void }) {
+  const can = useCan();
+  if (!can("operator")) return null;
+  return <div className="form-actions"><button className="danger" disabled={busy} onClick={onCancel}>Cancelar teste</button></div>;
 }

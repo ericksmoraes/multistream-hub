@@ -208,3 +208,49 @@ Fonte                                    Saída de cada destino testado (um FFmp
 | 7 | Relatório com métricas e veredito, salvo no PostgreSQL | `livetest.test` (regras), `e2e.test` com banco |
 | 8 | Painel com aba Teste, progresso e relatório; CLI `msh test` | painel testado no navegador |
 | 9 | Sintético ponta a ponta, destino caindo, cancelamento, recusa sem confirmação, nenhuma key em logs/relatórios | `e2e.test` |
+
+## Etapa 6 — segurança, auditoria e hardening
+
+```
+Navegador ─HTTPS:443 (TLS 1.2+, HSTS, CSP)─▶ Nginx ─ limite /api 20 r/s, login 10 r/min ─▶ API
+   │  HTTP:80 → 301 HTTPS (exceto /.well-known/acme-challenge e /ca.crt)       │
+   │                                                                          ├─ identifica: Bearer (CLI = admin "cli(root)") ou cookie de sessão
+   │                                                                          ├─ CSRF: X-MSH-CSRF + Origin == Host (navegador)
+   │                                                                          ├─ papéis: viewer < operator < admin (por rota)
+   │                                                                          └─ toda requisição que altera algo ─▶ audit_log (hash encadeado)
+   └─ fail2ban (jail msh-panel) lê "panel login failed" no journal e bane o IP no firewall
+```
+
+- **Usuários** (`users`): senha scrypt N=2^15 (≥ 12 caracteres, sem o usuário, não comum); papéis `admin`,
+  `operator` (arma/desarma, reinicia, habilita/desabilita, verifica links, testes internos e de banda), `viewer`
+  (só lê). Stream keys, destinos, key do OBS, publicação real em teste, usuários e auditoria: só admin.
+- **2FA (TOTP, RFC 6238)**: segredo cifrado com a mesma chave das stream keys; ±1 passo de tolerância; código já usado
+  é recusado (`totp_last_step`). Admin sem 2FA só acessa a tela de ativação.
+- **Força bruta**: 5 erros seguidos bloqueiam o usuário por 15 min (423); 10 falhas por minuto do mesmo IP (429) na
+  API; 10 r/min no Nginx; fail2ban bane por 1 h após 10 falhas em 10 min. Usuário inexistente gasta o mesmo tempo.
+- **Sessões** (`admin_sessions`): token aleatório em cookie `HttpOnly; SameSite=Strict; Secure`; no banco só o
+  SHA-256; 30 min de inatividade, 12 h no total; trocar a senha encerra as outras; mudar papel ou desativar encerra
+  todas; admin lista e encerra. Sempre resta ao menos um admin ativo.
+- **Auditoria** (`audit_log`): ator, papel, IP, ação (método + rota), alvo, resultado (ok/denied/error) e detalhes
+  sem nenhum campo de segredo; `hash = SHA-256(hash anterior + linha)`; `GET /admin/audit/verify` e
+  `msh audit verify` recalculam a cadeia. Retenção de 365 dias com âncora em `app_meta`.
+- **TLS**: CA própria (ECDSA P-256, 10 anos) e certificado do servidor (397 dias, todos os IPs/nomes do servidor),
+  renovado pelo `msh-tls-renew.timer`. Let's Encrypt: `msh-tls letsencrypt DOMINIO EMAIL` (webroot já servido).
+- **Hardening**: systemd com `SystemCallFilter=@system-service`, sem capabilities, `ProtectProc=invisible`,
+  `UMask=0077` e demais proteções; Nginx sem versão, ciphers modernos, timeouts curtos, corpo até 64 KB;
+  atualizações automáticas de segurança; `msh doctor` confere tudo isso.
+
+## Critérios de aceite — Etapa 6
+
+| # | Critério | Como verificar |
+|---|---|---|
+| 1 | Login por usuário e senha com papéis em todas as rotas; o token não abre o painel | `app.test` (papéis, login com token recusado) |
+| 2 | 2FA obrigatório para admin, opcional para os demais; código inválido ou reutilizado recusado | `app.test` (2FA); navegador pelo Nginx |
+| 3 | Força bruta contida: usuário, IP, Nginx e fail2ban | `app.test` (423, 429); `test-nginx.sh` (429 no Nginx); jail instalada |
+| 4 | Sessões: inatividade, absoluta, troca de senha, encerramento pelo admin | `app.test`, `pg.test` |
+| 5 | HTTPS com HSTS, cookie Secure, TLS 1.2+, HTTP redireciona | `test-nginx.sh` |
+| 6 | CSRF por Origin + cabeçalho + SameSite; CSP e cabeçalhos | `app.test`, `test-nginx.sh`; painel sem violação de CSP no navegador |
+| 7 | Ações auditadas sem segredos; adulteração detectada | `app.test`, `pg.test` (concorrência, retenção com âncora, adulteração) |
+| 8 | Hardening de systemd e Nginx; `msh doctor` | units e `msh-doctor.sh`; simulação de atualização |
+| 9 | Atualização sem perda de dados; rollback para a Etapa 5 | simulação Etapa 5 → 6 → 5 → 6 |
+| 10 | Testes de papéis, 2FA, força bruta, sessões, CSRF, cabeçalhos, cadeia e E2E via Nginx com TLS | `npm test`, `test-pg.sh --e2e`, `test-nginx.sh` |

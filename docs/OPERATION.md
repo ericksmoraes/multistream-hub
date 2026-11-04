@@ -3,9 +3,30 @@
 O motor é operado pelo **painel** (`http://IP_DO_SERVIDOR/`, só dos IPs liberados) ou pela linha de comando
 `msh` no servidor (pede `sudo`). Os dois fazem as mesmas coisas.
 
-## Painel
+## Acesso ao painel (Etapa 6)
 
-Entre com o token de acesso (`sudo grep ADMIN_API_TOKEN /etc/multistream-hub/api.env`). A sessão dura 12 horas.
+O painel fica em `https://IP_DO_SERVIDOR/` (o HTTP redireciona). Entra-se com **usuário e senha**; o token do
+`api.env` passou a servir só para a CLI.
+
+1. **Primeiro admin** (no servidor): `sudo msh user add SEU_NOME --role admin`. A senha é pedida (Enter vazio gera
+   uma forte, mostrada uma vez).
+2. **Confiar no certificado** (uma vez por computador): baixe `http://IP_DO_SERVIDOR/ca.crt`, confira a impressão
+   digital com `sudo msh tls ca` e instale como autoridade confiável:
+   - Windows: duplo clique > Instalar certificado > Máquina local > "Autoridades de Certificação Raiz Confiáveis".
+   - macOS: abra no Acesso às Chaves (Sistema) > Confiar > "Sempre confiar".
+   - Linux (Chrome/Firefox): importe em Configurações > Privacidade e segurança > Certificados > Autoridades.
+3. **2FA**: no primeiro login, o admin configura um app autenticador (Google Authenticator, Aegis, 1Password…).
+
+Papéis: **Administrador** (tudo), **Operador** (arma, desarma, reinicia, habilita/desabilita, verifica links e roda
+testes internos ou de banda) e **Leitura** (só acompanha). A sessão encerra após 30 min sem uso ou 12 h.
+
+Segurança no dia a dia: aba **Usuários** (criar, papel, desativar, nova senha, zerar 2FA, sessões abertas) e aba
+**Auditoria** (quem fez o quê, de onde e quando; "Conferir integridade"; exportar CSV). No servidor:
+`sudo msh doctor` aponta problemas de configuração; `sudo msh token rotate` troca o token da CLI.
+
+Quando houver domínio público: `sudo msh-tls letsencrypt painel.seudominio.com voce@email.com`.
+
+## Painel
 
 - **Faixa do topo**: vermelha "No ar", amarela "Armado" (aguardando o OBS ou sem destino no ar) ou cinza
   "Fora do ar". O botão ao lado arma ou desarma o motor.
@@ -89,7 +110,8 @@ Outros comandos: `msh dest list`, `msh dest key ID` (troca a key), `msh dest set
 `msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`, `msh plataformas`
 (servidores e onde achar a key), `msh test --dest ID[:interno|twitch|real] [--fonte sintetica|obs]
 [--perfil 720p30|1080p30|1080p60] [--duracao 60]` (Live Test; `msh test ultimo`, `msh test lista`,
-`msh test cancelar`), `msh check [ID]`
+`msh test cancelar`), `msh check [ID]`, `msh user ...`, `msh sessions`, `msh audit [verify]`, `msh doctor`,
+`msh token rotate`, `msh tls ca`
 (saúde do link por etapa; sem ID verifica todos). `msh arm` avisa se algum destino está com o link fora
 (`msh arm --yes` arma sem perguntar).
 

@@ -1,0 +1,11 @@
+# Bane no firewall o IP que errar o login do painel 10 vezes em 10 minutos (por 1 hora).
+# Complementa os bloqueios da API (por usuário e por IP) e o limite do Nginx.
+[msh-panel]
+enabled  = true
+backend  = systemd
+journalmatch = _SYSTEMD_UNIT=msh-api.service
+filter   = msh-panel
+port     = http,https
+maxretry = 10
+findtime = 10m
+bantime  = 1h

@@ -12,6 +12,8 @@ import { SecretBox, hashKey } from "../engine/crypto.js";
 import { DuplicateError } from "../engine/types.js";
 import { TEST_KEY_HEX, tmp } from "../engine/test-helpers.js";
 import { PgAdminSessions } from "./admin-sessions.js";
+import { PgAuditRepo } from "./audit.js";
+import { PgUserRepo } from "./users.js";
 import { PgHealthRepo } from "./health-repo.js";
 import type { CheckResult } from "../engine/linkcheck.js";
 import { PgHistory } from "./history.js";
@@ -35,17 +37,17 @@ after(async () => {
 
 async function dump(): Promise<string> {
   const out: string[] = [];
-  for (const t of ["destinations", "ingest", "engine_events", "live_sessions", "admin_sessions", "app_meta"])
+  for (const t of ["destinations", "ingest", "engine_events", "live_sessions", "admin_sessions", "app_meta", "users", "audit_log"])
     out.push(JSON.stringify((await pool.query(`SELECT * FROM ${t}`)).rows));
   return out.join("\n");
 }
 
 test("migrações: aplicam uma vez e são idempotentes", { skip }, async () => {
-  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico", "002_etapa4_link_checks", "003_etapa5_live_tests"]);
+  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico", "002_etapa4_link_checks", "003_etapa5_live_tests", "004_etapa6_usuarios_auditoria"]);
   assert.deepEqual(await runMigrations(pool), []);
   await Promise.all([runMigrations(pool), runMigrations(pool)]); // concorrentes: o advisory lock serializa
   const t = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
-  assert.equal(t.rows[0].n, 3);
+  assert.equal(t.rows[0].n, 4);
 });
 
 test("importa o engine.json da Etapa 2 uma vez; repetidos entram desabilitados; arquivo intacto", { skip }, async () => {
@@ -126,17 +128,40 @@ test("PgHistory: sessão de live, eventos e falhas; sessão aberta é fechada na
   assert.equal(open2!.endReason, "serviço reiniciado");
 });
 
-test("PgAdminSessions: só o hash vai ao banco; expira; logout invalida", { skip }, async () => {
+test("usuários, sessões (só hash, inatividade, encerrar por usuário) e auditoria encadeada com retenção", { skip }, async () => {
+  const users = new PgUserRepo(pool);
+  const u = await users.create({ username: "Erick", passwordHash: "scrypt:1:a:b", role: "admin" });
+  assert.equal(u.username, "erick");
+  await assert.rejects(users.create({ username: "erick", passwordHash: "scrypt:1:a:b", role: "viewer" }));
+  assert.equal((await users.update(u.id, { failedLogins: 3, lockedUntil: new Date().toISOString() }))?.failedLogins, 3);
+
   const s = new PgAdminSessions(pool);
-  const t = await s.create("10.20.30.7");
-  assert.equal(await s.valid(t), true);
-  assert.equal(await s.valid(t + "x"), false);
+  const t = await s.create(u.id, "10.20.30.7", "navegador");
+  assert.equal((await s.validate(t))?.userId, u.id);
+  assert.equal(await s.validate(t + "x"), null);
   assert.ok(!(await dump()).includes(t));
-  await pool.query("UPDATE admin_sessions SET expires_at = now() - interval '1 second'");
-  assert.equal(await s.valid(t), false);
-  const t2 = await s.create(null);
-  await s.destroy(t2);
-  assert.equal(await s.valid(t2), false);
+  await pool.query("UPDATE admin_sessions SET last_seen_at = now() - interval '31 minutes'");
+  assert.equal(await s.validate(t), null, "30 min parado");
+  const t2 = await s.create(u.id, null, null), t3 = await s.create(u.id, null, null);
+  const keep = (await s.validate(t3))!.sessionId;
+  assert.equal(await s.destroyUser(u.id, keep), 2, "a expirada e a t2; a atual fica");
+  assert.equal(await s.validate(t2), null);
+  assert.ok(await s.validate(t3));
+  assert.equal((await s.list()).length, 1);
+  assert.equal(await s.destroyById(keep), true);
+  await users.remove(u.id);
+
+  const audit = new PgAuditRepo(pool);
+  await Promise.all(Array.from({ length: 8 }, (_, i) => audit.append({ actor: `a${i}`, action: "POST /x", result: "ok", details: { i } })));
+  assert.deepEqual(await audit.verify(), { ok: true, count: 8, brokenAt: null }, "inserções concorrentes mantêm a cadeia");
+  await pool.query("UPDATE audit_log SET at = now() - interval '400 days' WHERE id IN (SELECT id FROM audit_log ORDER BY id LIMIT 3)");
+  // mudar "at" quebra a cadeia dessas linhas, mas elas serão podadas: a âncora preserva o restante
+  assert.equal(await audit.prune(365), 3);
+  assert.deepEqual(await audit.verify(), { ok: true, count: 5, brokenAt: null });
+  await pool.query("UPDATE audit_log SET details = '{\"i\": 99}' WHERE id = (SELECT id FROM audit_log ORDER BY id LIMIT 1 OFFSET 2)");
+  const v = await audit.verify();
+  assert.equal(v.ok, false);
+  assert.ok(v.brokenAt);
 });
 
 test("PgHealthRepo: grava, último por destino, série de 24 h, retenção e remoção em cascata", { skip }, async () => {

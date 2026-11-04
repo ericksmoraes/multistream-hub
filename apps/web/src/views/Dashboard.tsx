@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, duration, host, type Destination, type Status } from "../api";
 import { HealthBadge } from "./Health";
+import { useCan } from "../role";
 
 const LABEL: Record<string, string> = { running: "No ar", starting: "Conectando", backoff: "Tentando de novo", stopped: "Parado" };
 
@@ -24,6 +25,7 @@ function stateOf(d: Destination): string {
 
 function Row({ d, live }: { d: Destination; live: boolean }) {
   const [busy, setBusy] = useState(false);
+  const can = useCan();
   const st = stateOf(d);
   const w = d.worker;
   const text = st === "dup" ? "Duplicado" : st === "disabled" ? "Desabilitado" : st === "idle" ? "Aguardando" : LABEL[st];
@@ -62,13 +64,13 @@ function Row({ d, live }: { d: Destination; live: boolean }) {
         {w && w.restarts > 0 && <span className="warn">{w.restarts} reinício(s)</span>}
       </div>
       <div className="row-actions">
-        {w && (
+        {can("operator") && w && (
           <button disabled={busy} onClick={() => void act(() => api("POST", `/engine/destinations/${d.id}/restart`),
             live ? `Reiniciar a conexão com ${d.name}? A transmissão para esse destino cai por alguns segundos.` : undefined)}>
             Reiniciar
           </button>
         )}
-        {!d.flaggedDuplicate && (
+        {can("operator") && !d.flaggedDuplicate && (
           <button disabled={busy} onClick={() => void act(() => api("PATCH", `/engine/destinations/${d.id}`, { enabled: !d.enabled }),
             d.enabled && live && w ? `Tirar ${d.name} do ar agora?` : undefined)}>
             {d.enabled ? "Desabilitar" : "Habilitar"}
