@@ -11,6 +11,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { tmp, waitFor } from "./engine/test-helpers.js";
+import { createPool } from "./db/migrate.js";
 
 const BIN = process.env.MEDIAMTX_BIN;
 const FFMPEG = process.env.FFMPEG_PATH ?? "ffmpeg";
@@ -19,6 +20,7 @@ const P = { hubRtmp: 21935, hubApi: 29997, api: 24000, auth: 24001, platRtmp: 22
 const TOKEN = "e".repeat(48);
 const ENC = "ab".repeat(32);
 const DEST_KEYS = ["k1SEGREDOum", "k2SEGREDOdois", "k3SEGREDOtres"];
+const DB = process.env.E2E_DATABASE_URL; // opcional: roda o motor com PostgreSQL (banco descartável)
 
 test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defina MEDIAMTX_BIN", timeout: 120_000 }, async () => {
   const dir = tmp("msh-e2e-");
@@ -71,11 +73,16 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
       "rtsp: false", "hls: false", "webrtc: false", "srt: false", "moq: false", "paths:", "  all_others:", "",
     ].join("\n"));
     const lock = join(dir, "live.lock");
+    if (DB) {
+      const p = createPool(DB);
+      await p.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public");
+      await p.end();
+    }
     run(process.execPath, [join(repo, "apps/api/dist/server.js")], {
       PORT: String(P.api), MEDIAMTX_AUTH_PORT: String(P.auth), ADMIN_API_TOKEN: TOKEN, STREAM_KEY_ENCRYPTION_KEY: ENC,
       ENGINE_DATA_DIR: join(dir, "data"), LIVE_LOCK_PATH: lock, MEDIAMTX_API_URL: `http://127.0.0.1:${P.hubApi}`,
       MEDIAMTX_RTMP_URL: `rtmp://127.0.0.1:${P.hubRtmp}`, DISARM_AFTER_SECONDS: "4", ENGINE_POLL_MS: "500",
-      FFMPEG_PATH: FFMPEG, MSH_SILENT: "0", LOG_LEVEL: "debug",
+      FFMPEG_PATH: FFMPEG, MSH_SILENT: "0", LOG_LEVEL: "debug", DATABASE_URL: DB ?? "",
     }, "api");
     run(BIN!, [join(dir, "hub.yml")], {}, "hub");
     run(BIN!, [join(dir, "plat.yml")], {}, "plat");
@@ -135,11 +142,24 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     await waitFor(async () => !existsSync(lock), 10_000);
     await waitFor(async () => !(await status()).armed, 15_000);
 
-    // 10) Nenhuma key em logs, respostas ou arquivo
+    // 10) Histórico: a live ficou registrada com a falha do d3
+    const sessions = (await j("GET", "/engine/history/sessions")).data as unknown as Array<{ endedAt: string | null; endReason: string; failures: number }>;
+    assert.ok(sessions[0]?.endedAt && /desarme automático/.test(sessions[0].endReason), JSON.stringify(sessions[0]));
+    assert.ok(sessions[0].failures >= 2);
+
+    // 11) Nenhuma key em logs, respostas, arquivo ou banco
+    let stored = "";
+    if (DB) {
+      const p = createPool(DB);
+      for (const t of ["destinations", "ingest", "engine_events", "live_sessions"]) stored += JSON.stringify((await p.query(`SELECT * FROM ${t}`)).rows);
+      await p.end();
+      assert.ok(stored.includes("live_started"), "eventos gravados no banco");
+    } else stored = readFileSync(join(dir, "data/engine.json"), "utf8");
     const everything = [
       logs.filter((l) => l.startsWith("[api]")).join(""),
       JSON.stringify(await status()),
-      readFileSync(join(dir, "data/engine.json"), "utf8"),
+      JSON.stringify((await j("GET", "/engine/history/events?limit=500")).data),
+      stored,
     ].join("\n");
     for (const k of [...DEST_KEYS, ingestKey]) assert.ok(!everything.includes(k), `segredo vazou: ${k.slice(0, 4)}…`);
     assert.ok(logs.join("").includes("ingest denied"), "tentativa com key errada foi registrada");

@@ -15,6 +15,7 @@ export interface Config {
   ffmpegPath: string;
   disarmAfterSeconds: number;
   pollIntervalMs: number;
+  databaseUrl: string;
 }
 
 function num(v: string | undefined, def: number): number {
@@ -39,6 +40,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ffmpegPath: env.FFMPEG_PATH ?? "/usr/bin/ffmpeg",
     disarmAfterSeconds: num(env.DISARM_AFTER_SECONDS, 120),
     pollIntervalMs: num(env.ENGINE_POLL_MS, 2000),
+    databaseUrl: env.DATABASE_URL && !env.DATABASE_URL.includes("CHANGE_ME") ? env.DATABASE_URL : "",
   };
 }
 

@@ -21,6 +21,7 @@ const HELP = `Uso: msh <comando>
   dest key ID                    troca a stream key de um destino
   dest set ID [--name N] [--url URL] [--mode M] [--bitrate KBPS]
   dest enable ID | dest disable ID | dest rm ID | dest restart ID
+  history                        últimas lives (início, duração, destinos, falhas)
 `;
 
 async function call(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -71,7 +72,7 @@ async function readSecret(prompt: string): Promise<string> {
 }
 
 type Dest = {
-  id: string; name: string; url: string; enabled: boolean; mode: string;
+  id: string; name: string; url: string; enabled: boolean; mode: string; flaggedDuplicate?: boolean;
   worker: null | { state: string; mode: string | null; fps: number | null; bitrateKbps: number | null; restarts: number; uptimeSeconds: number; lastError: string | null; nextRetryInMs: number | null };
 };
 type Status = {
@@ -90,7 +91,7 @@ function printStatus(s: Status): void {
   console.log(`Destinos (${s.destinations.length}):`);
   for (const d of s.destinations) {
     const w = d.worker;
-    const st = !d.enabled ? "desabilitado" : !w ? "parado" : w.state;
+    const st = d.flaggedDuplicate ? "DUPLICADO" : !d.enabled ? "desabilitado" : !w ? "parado" : w.state;
     let extra = "";
     if (w?.state === "running") extra = ` ${w.mode} ${w.bitrateKbps ?? "?"} kbps${w.fps ? ` ${w.fps} fps` : ""} no ar há ${w.uptimeSeconds}s`;
     if (w?.state === "backoff") extra = ` nova tentativa em ${Math.ceil((w.nextRetryInMs ?? 0) / 1000)}s`;
@@ -119,6 +120,16 @@ async function main(argv: string[]): Promise<void> {
     const s = (await call("POST", `/engine/${cmd}`)) as Status;
     if (cmd === "arm" && !s.source.ready) console.log("Armado. Os destinos começam assim que o OBS publicar.");
     return printStatus(s);
+  }
+  if (cmd === "history") {
+    type S = { startedAt: string; endedAt: string | null; durationSeconds: number; destinations: Array<{ name: string }>; failures: number; endReason: string | null };
+    const list = (await call("GET", "/engine/history/sessions?limit=15")) as S[];
+    if (!list.length) return void console.log("Nenhuma live registrada.");
+    for (const s of list) {
+      const dur = s.endedAt ? `${Math.floor(s.durationSeconds / 60)}min ${s.durationSeconds % 60}s` : "NO AR";
+      console.log(`${new Date(s.startedAt).toLocaleString("pt-BR")}  ${dur.padEnd(10)} falhas: ${String(s.failures).padEnd(3)} ${s.destinations.map((d) => d.name).join(", ")}${s.endReason ? `  (${s.endReason})` : ""}`);
+    }
+    return;
   }
   if (cmd === "ingest" && sub === "rotate") {
     const r = (await call("POST", "/engine/ingest/rotate")) as { user: string; key: string };

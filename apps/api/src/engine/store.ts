@@ -2,47 +2,43 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { SecretBox } from "./crypto.js";
-import type { Mode, ValidDestination } from "./validate.js";
+import { DuplicateError, type Store, type StoredDestination, type StoredIngest } from "./types.js";
+import type { ValidDestination } from "./validate.js";
 
-/** Destino como fica gravado em disco (a key só criptografada). */
-export interface StoredDestination {
-  id: string;
-  name: string;
-  url: string;
-  streamKeyEnc: string;
-  enabled: boolean;
-  mode: Mode;
-  videoBitrateKbps?: number;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface StoredIngest {
-  user: string;
-  keyHash: string;
-  rotatedAt: string;
-}
+export type { StoredDestination, StoredIngest } from "./types.js";
 
 interface StoreFile {
   version: 1;
   ingest: StoredIngest | null;
-  destinations: StoredDestination[];
+  destinations: Array<Omit<StoredDestination, "keyFingerprint" | "flaggedDuplicate"> & Partial<StoredDestination>>;
 }
 
-/** Persistência em arquivo JSON 0600 com escrita atômica. Substituído pelo PostgreSQL na Etapa 3. */
-export class EngineStore {
-  private data: StoreFile;
+/** Lê o engine.json da Etapa 2 (para importar no PostgreSQL). Não altera o arquivo. */
+export function readLegacyFile(dir: string): StoreFile | null {
+  const f = join(dir, "engine.json");
+  if (!existsSync(f)) return null;
+  const data = JSON.parse(readFileSync(f, "utf8")) as StoreFile;
+  if (data.version !== 1) throw new Error(`versão de engine.json desconhecida: ${String(data.version)}`);
+  return data;
+}
+
+/** Store em arquivo JSON 0600 (Etapa 2). Mantido para testes e desenvolvimento sem banco. */
+export class EngineStore implements Store {
+  private data: { version: 1; ingest: StoredIngest | null; destinations: StoredDestination[] };
   readonly file: string;
 
   constructor(dir: string, private readonly box: SecretBox) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     this.file = join(dir, "engine.json");
-    this.data = existsSync(this.file)
-      ? (JSON.parse(readFileSync(this.file, "utf8")) as StoreFile)
-      : { version: 1, ingest: null, destinations: [] };
-    if (this.data.version !== 1) throw new Error(`versão de store desconhecida: ${String(this.data.version)}`);
-    // Falha cedo se a chave de criptografia não abre os segredos gravados.
-    for (const d of this.data.destinations) this.box.decrypt(d.streamKeyEnc);
+    const raw = readLegacyFile(dir) ?? { version: 1 as const, ingest: null, destinations: [] };
+    this.data = {
+      version: 1,
+      ingest: raw.ingest,
+      destinations: raw.destinations.map((d) => {
+        const key = this.box.decrypt(d.streamKeyEnc); // falha cedo se a chave de criptografia mudou
+        return { ...d, keyFingerprint: d.keyFingerprint ?? this.box.fingerprint(d.url, key), flaggedDuplicate: d.flaggedDuplicate ?? false };
+      }),
+    };
   }
 
   private save(): void {
@@ -52,14 +48,17 @@ export class EngineStore {
     renameSync(tmp, this.file);
   }
 
+  private assertUnique(fp: string, exceptId?: string): void {
+    if (this.data.destinations.some((d) => d.keyFingerprint === fp && d.id !== exceptId && !d.flaggedDuplicate)) throw new DuplicateError();
+  }
+
   getIngest(): StoredIngest | null {
     return this.data.ingest;
   }
-  setIngest(ingest: StoredIngest): void {
+  async setIngest(ingest: StoredIngest): Promise<void> {
     this.data.ingest = ingest;
     this.save();
   }
-
   list(): StoredDestination[] {
     return this.data.destinations.map((d) => ({ ...d }));
   }
@@ -67,38 +66,42 @@ export class EngineStore {
     const d = this.data.destinations.find((x) => x.id === id);
     return d ? { ...d } : undefined;
   }
-  /** Stream key em texto puro, só para montar a URL do FFmpeg. */
   streamKey(id: string): string {
     const d = this.data.destinations.find((x) => x.id === id);
     if (!d) throw new Error("destino inexistente");
     return this.box.decrypt(d.streamKeyEnc);
   }
 
-  create(v: ValidDestination): StoredDestination {
+  async create(v: ValidDestination): Promise<StoredDestination> {
     if (!v.name || !v.url || !v.streamKey) throw new Error("campos obrigatórios ausentes");
+    const fp = this.box.fingerprint(v.url, v.streamKey);
+    this.assertUnique(fp);
     const now = new Date().toISOString();
     const d: StoredDestination = {
-      id: randomUUID(),
-      name: v.name,
-      url: v.url,
-      streamKeyEnc: this.box.encrypt(v.streamKey),
-      enabled: v.enabled ?? true,
-      mode: v.mode ?? "auto",
+      id: randomUUID(), name: v.name, url: v.url, streamKeyEnc: this.box.encrypt(v.streamKey),
+      keyFingerprint: fp, flaggedDuplicate: false, enabled: v.enabled ?? true, mode: v.mode ?? "auto",
       ...(v.videoBitrateKbps !== undefined ? { videoBitrateKbps: v.videoBitrateKbps } : {}),
-      createdAt: now,
-      updatedAt: now,
+      createdAt: now, updatedAt: now,
     };
     this.data.destinations.push(d);
     this.save();
     return { ...d };
   }
 
-  update(id: string, v: ValidDestination): StoredDestination | undefined {
+  async update(id: string, v: ValidDestination): Promise<StoredDestination | undefined> {
     const d = this.data.destinations.find((x) => x.id === id);
     if (!d) return undefined;
+    if (v.url !== undefined || v.streamKey !== undefined) {
+      const url = v.url ?? d.url;
+      const key = v.streamKey ?? this.box.decrypt(d.streamKeyEnc);
+      const fp = this.box.fingerprint(url, key);
+      this.assertUnique(fp, id);
+      d.url = url;
+      d.keyFingerprint = fp;
+      d.flaggedDuplicate = false;
+      if (v.streamKey !== undefined) d.streamKeyEnc = this.box.encrypt(v.streamKey);
+    }
     if (v.name !== undefined) d.name = v.name;
-    if (v.url !== undefined) d.url = v.url;
-    if (v.streamKey !== undefined) d.streamKeyEnc = this.box.encrypt(v.streamKey);
     if (v.enabled !== undefined) d.enabled = v.enabled;
     if (v.mode !== undefined) d.mode = v.mode;
     if (v.videoBitrateKbps !== undefined) d.videoBitrateKbps = v.videoBitrateKbps;
@@ -107,7 +110,7 @@ export class EngineStore {
     return { ...d };
   }
 
-  remove(id: string): boolean {
+  async remove(id: string): Promise<boolean> {
     const before = this.data.destinations.length;
     this.data.destinations = this.data.destinations.filter((x) => x.id !== id);
     if (this.data.destinations.length === before) return false;

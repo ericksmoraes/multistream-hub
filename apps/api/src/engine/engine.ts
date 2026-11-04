@@ -4,17 +4,20 @@ import { log } from "../log.js";
 import { generateIngestKey, hashKey, verifyKey } from "./crypto.js";
 import { buildFfmpegArgs, effectiveMode, targetUrl, type EffectiveMode } from "./ffmpeg-args.js";
 import type { SourceProbe, SourceState } from "./mediamtx.js";
-import type { EngineStore, StoredDestination } from "./store.js";
+import { ConflictError, nullHistory, type HistorySink, type Store, type StoredDestination } from "./types.js";
 import { MAX_DESTINATIONS, ValidationError, type ValidDestination } from "./validate.js";
 import { DestinationWorker, type WorkerSnapshot } from "./worker.js";
 
 export interface EngineOptions {
-  store: EngineStore;
+  store: Store;
+  history?: HistorySink;
   probe: SourceProbe;
   ffmpegPath: string;
   inputUrl: string;          // rtmp://127.0.0.1:1935/live
   ingestPath: string;
   ingestUser: string;
+  /** Endereço que o OBS usa (mostrado no painel). */
+  publicRtmpUrl?: string;
   liveLockPath: string;
   disarmAfterSeconds: number;
   pollIntervalMs: number;
@@ -30,6 +33,7 @@ export interface PublicDestination {
   mode: StoredDestination["mode"];
   videoBitrateKbps: number | null;
   hasStreamKey: true;
+  flaggedDuplicate: boolean;
   createdAt: string;
   updatedAt: string;
   worker: WorkerSnapshot | null;
@@ -59,8 +63,12 @@ export class Engine {
   private ticking: Promise<void> | null = null;
   private lockHeld = false;
   private stopped = false;
+  private liveOpen = false;
+  private readonly history: HistorySink;
 
-  constructor(private readonly o: EngineOptions) {}
+  constructor(private readonly o: EngineOptions) {
+    this.history = o.history ?? nullHistory;
+  }
 
   start(): void {
     this.removeLock(); // lock órfão de uma execução anterior
@@ -78,6 +86,7 @@ export class Engine {
     await Promise.all([...this.workers.values()].map((w) => w.stop()));
     this.workers.clear();
     this.removeLock();
+    this.endLive("serviço encerrado");
   }
 
   /** Um ciclo de reconciliação (serializado: nunca roda dois ao mesmo tempo). Exposto para testes. */
@@ -86,8 +95,10 @@ export class Engine {
       try {
         const prevReady = this.source.ready;
         this.source = await this.o.probe();
-        if (prevReady !== this.source.ready)
+        if (prevReady !== this.source.ready) {
           log("info", this.source.ready ? "source online" : "source offline", { tracks: this.source.tracks });
+          this.history.event({ type: this.source.ready ? "source_online" : "source_offline", message: this.source.tracks.join(", ") || null });
+        }
         this.applyDisarmRule();
         if (!this.stopped) await this.reconcile();
       } catch (e) {
@@ -113,12 +124,14 @@ export class Engine {
       log("warn", "source absent too long: disarming", { seconds: this.o.disarmAfterSeconds });
       this.armed = false;
       this.sourceLostAt = null;
+      this.history.event({ type: "auto_disarmed", message: `sem sinal do OBS por ${this.o.disarmAfterSeconds}s` });
+      this.endLive("desarme automático (OBS ausente)");
     }
   }
 
   private async reconcile(): Promise<void> {
     const live = this.armed && this.source.ready;
-    const wanted = new Set(live ? this.o.store.list().filter((d) => d.enabled).map((d) => d.id) : []);
+    const wanted = new Set(live ? this.o.store.list().filter((d) => d.enabled && !d.flaggedDuplicate).map((d) => d.id) : []);
 
     for (const [id, w] of this.workers) {
       if (!wanted.has(id)) {
@@ -136,13 +149,25 @@ export class Engine {
           ffmpegPath: this.o.ffmpegPath,
           getSpec: () => this.specFor(id),
           onExit: () => void this.tick(),
+          onEvent: (type, message) => this.history.event({ type, destinationId: id, destinationName: this.o.store.get(id)?.name ?? d.name, message }),
           ...this.o.workerTuning,
         });
         this.workers.set(id, w);
       }
       w.start();
     }
-    this.setLock(live && wanted.size > 0);
+    const on = live && wanted.size > 0;
+    this.setLock(on);
+    if (on && !this.liveOpen) {
+      this.liveOpen = true;
+      this.history.liveStarted([...wanted].map((id) => ({ id, name: this.o.store.get(id)?.name ?? id })));
+    }
+  }
+
+  private endLive(reason: string): void {
+    if (!this.liveOpen) return;
+    this.liveOpen = false;
+    this.history.liveEnded(reason);
   }
 
   private specFor(id: string): { args: string[]; secrets: string[]; mode: EffectiveMode } {
@@ -193,13 +218,17 @@ export class Engine {
     this.armed = true;
     this.sourceLostAt = null;
     log("info", "engine armed");
+    this.history.event({ type: "armed" });
     await this.tick();
   }
 
   async disarm(): Promise<void> {
+    const was = this.armed;
     this.armed = false;
     log("info", "engine disarmed");
+    if (was) this.history.event({ type: "disarmed" });
     await this.tick();
+    this.endLive("desarmado pelo operador");
   }
 
   status() {
@@ -214,7 +243,10 @@ export class Engine {
             ? Math.max(0, Math.ceil(this.o.disarmAfterSeconds - (Date.now() - this.sourceLostAt) / 1000))
             : null,
       },
-      ingest: { configured: ingest !== null, user: ingest?.user ?? this.o.ingestUser, path: this.o.ingestPath, rotatedAt: ingest?.rotatedAt ?? null },
+      ingest: {
+        configured: ingest !== null, user: ingest?.user ?? this.o.ingestUser, path: this.o.ingestPath, rotatedAt: ingest?.rotatedAt ?? null,
+        ...(this.o.publicRtmpUrl ? { server: this.o.publicRtmpUrl } : {}),
+      },
       destinations: this.listDestinations(),
     };
   }
@@ -232,6 +264,7 @@ export class Engine {
       mode: d.mode,
       videoBitrateKbps: d.videoBitrateKbps ?? null,
       hasStreamKey: true,
+      flaggedDuplicate: d.flaggedDuplicate,
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
       worker: this.workers.get(d.id)?.snapshot() ?? null,
@@ -240,14 +273,21 @@ export class Engine {
 
   async addDestination(v: ValidDestination): Promise<PublicDestination> {
     if (this.o.store.list().length >= MAX_DESTINATIONS) throw new ValidationError("destinations", `limite de ${MAX_DESTINATIONS} destinos`);
-    const d = this.o.store.create(v);
+    const d = await this.o.store.create(v);
+    this.history.event({ type: "dest_created", destinationId: d.id, destinationName: d.name, message: d.url });
     await this.tick();
     return this.toPublic(this.o.store.get(d.id)!);
   }
 
   async updateDestination(id: string, v: ValidDestination): Promise<PublicDestination | undefined> {
-    const d = this.o.store.update(id, v);
+    const cur = this.o.store.get(id);
+    if (!cur) return undefined;
+    if (v.enabled === true && cur.flaggedDuplicate && v.url === undefined && v.streamKey === undefined)
+      throw new ConflictError("destino marcado como duplicado: altere a URL ou a stream key antes de habilitar");
+    const d = await this.o.store.update(id, v);
     if (!d) return undefined;
+    const changed = Object.keys(v).map((k) => (k === "streamKey" ? "stream key" : k)).join(", ");
+    this.history.event({ type: "dest_updated", destinationId: id, destinationName: d.name, message: changed });
     const needsRestart = v.url !== undefined || v.streamKey !== undefined || v.mode !== undefined || v.videoBitrateKbps !== undefined;
     const w = this.workers.get(id);
     if (w && needsRestart) await w.restart();
@@ -256,8 +296,12 @@ export class Engine {
   }
 
   async removeDestination(id: string): Promise<boolean> {
-    const ok = this.o.store.remove(id);
-    if (ok) await this.tick();
+    const d = this.o.store.get(id);
+    const ok = await this.o.store.remove(id);
+    if (ok) {
+      this.history.event({ type: "dest_removed", destinationId: id, destinationName: d?.name ?? null });
+      await this.tick();
+    }
     return ok;
   }
 
@@ -269,10 +313,11 @@ export class Engine {
   }
 
   /** Gera uma nova key para o OBS. Retorna o texto puro UMA vez; só o hash é gravado. */
-  rotateIngestKey(): { user: string; key: string } {
+  async rotateIngestKey(): Promise<{ user: string; key: string }> {
     const key = generateIngestKey();
-    this.o.store.setIngest({ user: this.o.ingestUser, keyHash: hashKey(key), rotatedAt: new Date().toISOString() });
+    await this.o.store.setIngest({ user: this.o.ingestUser, keyHash: hashKey(key), rotatedAt: new Date().toISOString() });
     log("info", "ingest key rotated");
+    this.history.event({ type: "ingest_rotated" });
     return { user: this.o.ingestUser, key };
   }
 

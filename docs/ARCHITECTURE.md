@@ -92,3 +92,41 @@ OBS ─RTMP:1935─▶ MediaMTX (path "live") ───────────�
 | 5 | `live.lock` existe durante a live; o deploy respeita o bloqueio | `e2e.test`; `engine.test`; `test-deploy-local.sh` |
 | 6 | Passthrough quando compatível; transcode opcional | `ffmpeg-args.test`; `e2e.test` (d1 copy, d2 transcode) |
 | 7 | Testes automatizados, inclusive ponta a ponta com MediaMTX e FFmpeg reais | `npm test`; `scripts/test-e2e.sh`; job `e2e` |
+
+## Etapa 3 — destinos no PostgreSQL e painel
+
+```
+Navegador ─HTTP─▶ Nginx (allowlist) ─┬─ /         painel React (SPA estática)
+                                     └─ /api/ ─▶ API Node ─┬─▶ PostgreSQL
+                                                           └─▶ Motor (Etapa 2)
+                     ◀── SSE /api/engine/stream: status a cada 1 s, só quando muda (+ ping a cada 15 s)
+```
+
+- **Banco**: `destinations` (key cifrada + impressão HMAC da URL+key, índice único parcial para barrar duplicados),
+  `ingest` (hash scrypt da key do OBS), `live_sessions`, `engine_events`, `admin_sessions` (só o SHA-256 do token
+  de sessão) e `app_meta`. Migrações em `apps/api/src/db/migrations.ts`, aplicadas com advisory lock pelo
+  `dist/migrate.js` (que o `msh-activate` roda antes do health check) e de novo, idempotentes, na subida da API.
+- **Cache**: o motor é o único escritor; o store carrega tudo na subida e mantém um cache em memória, com escrita
+  no banco antes de atualizar o cache. A CLI e o painel passam sempre pela API.
+- **Importação da Etapa 2**: o `engine.json` é importado uma única vez (marca em `app_meta`) e não é alterado, para
+  que um rollback à Etapa 2 continue funcionando. Repetidos entram desabilitados e marcados como duplicados.
+  Alterações feitas na Etapa 3 não voltam para o `engine.json` num rollback.
+- **Histórico**: uma live começa quando o primeiro destino entra no ar e termina no desarme (manual ou automático)
+  ou no encerramento do serviço; sessões que ficaram abertas por queda são fechadas na subida seguinte.
+  Eventos ficam 90 dias; sessões, 360. Gravação em fila: falha no banco nunca derruba a transmissão.
+- **Painel**: login com o `ADMIN_API_TOKEN` gera cookie de sessão (12 h). Mutações por cookie exigem `X-MSH-CSRF: 1`.
+  A CLI continua usando o token (Bearer).
+
+## Critérios de aceite — Etapa 3
+
+| # | Critério | Como verificar |
+|---|---|---|
+| 1 | Destinos e key do OBS no PostgreSQL; `engine.json` importado sem perda; migrações idempotentes | `pg.test` (migrações concorrentes, importação com repetido, arquivo intacto); simulação de atualização |
+| 2 | Destino duplicado (mesma URL + key) recusado na API e no banco | `store.test`, `pg.test` (cache e índice único), `app.test` (409) |
+| 3 | Nenhuma stream key em respostas, HTML, logs, eventos ou banco em texto puro | `e2e.test` com banco (varre logs, status, eventos e tabelas); `pg.test`; teste do painel no navegador |
+| 4 | Painel exige login; sem sessão `/api/engine/*` = 401; cookie HttpOnly + SameSite=Strict | `app.test` (login, CSRF, logout, limite de tentativas) |
+| 5 | Dashboard reflete o estado real em até 2 s (SSE) e reconecta sozinho | `app.test` (SSE); `EventSource` com `retry: 2000` |
+| 6 | Armar, desarmar, reiniciar, desabilitar e remover pedem confirmação durante a live | painel (`confirm` em cada ação) |
+| 7 | Eventos e sessões de live registrados e consultáveis | `engine.test`, `pg.test`, `e2e.test`; `msh history`; aba Histórico |
+| 8 | Testes unitários, API com PostgreSQL real, migração do `engine.json` e E2E da Etapa 2 | `npm test`, `scripts/test-pg.sh --e2e`, jobs `build-test` e `e2e` |
+| 9 | Atualização pelo `update.sh`, com rollback automático se migração ou health check falharem | simulação Etapa 2 → 3 → rollback → 3 |

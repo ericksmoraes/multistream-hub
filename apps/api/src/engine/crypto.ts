@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 
 /** Criptografia de stream keys em repouso: AES-256-GCM. Formato "v1:<iv>:<tag>:<dados>" (base64url). */
 export class SecretBox {
@@ -12,6 +12,14 @@ export class SecretBox {
     const c = createCipheriv("aes-256-gcm", this.key, iv);
     const data = Buffer.concat([c.update(plain, "utf8"), c.final()]);
     return ["v1", iv.toString("base64url"), c.getAuthTag().toString("base64url"), data.toString("base64url")].join(":");
+  }
+  /**
+   * Impressão do par URL + key para detectar destinos duplicados sem guardar a key em claro
+   * (o texto cifrado usa IV aleatório e não serve para comparar). HMAC com subchave derivada.
+   */
+  fingerprint(url: string, streamKey: string): string {
+    const sub = createHmac("sha256", this.key).update("msh-destination-fingerprint-v1").digest();
+    return createHmac("sha256", sub).update(`${url}\n${streamKey}`).digest("base64url");
   }
   decrypt(box: string): string {
     const [v, iv, tag, data] = box.split(":");

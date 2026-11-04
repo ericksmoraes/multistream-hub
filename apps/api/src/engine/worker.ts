@@ -23,6 +23,8 @@ export interface WorkerOptions {
   stopTimeoutMs?: number;
   /** Chamado quando o FFmpeg termina (o motor reavalia a fonte na hora). */
   onExit?: () => void;
+  /** Eventos para o histórico (a mensagem já vem sem a key). */
+  onEvent?: (type: "dest_running" | "dest_exited", message: string | null) => void;
 }
 
 export interface WorkerSnapshot {
@@ -193,7 +195,10 @@ export class DestinationWorker {
       speed: sp ? Number(sp[1]) : null,
     };
     const outUs = Number(b.out_time_us ?? b.out_time_ms);
-    if (this.state === "starting" && Number.isFinite(outUs) && outUs > 0) this.setState("running");
+    if (this.state === "starting" && Number.isFinite(outUs) && outUs > 0) {
+      this.setState("running");
+      this.o.onEvent?.("dest_running", this.mode);
+    }
   }
 
   private onStderr(line: string): void {
@@ -213,6 +218,7 @@ export class DestinationWorker {
     for (const w of this.exitWaiters.splice(0)) w();
     log("info", "ffmpeg exited", { destination: this.o.id, name: this.o.name, code, signal, ranMs });
     if (!this.wanted) return;
+    this.o.onEvent?.("dest_exited", `código ${code ?? signal}${this.lastError ? `: ${this.lastError}` : ""}`);
     this.o.onExit?.();
     this.restarts++;
     if (ranMs >= this.stableAfter) this.failures = 0;

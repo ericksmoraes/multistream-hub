@@ -7,8 +7,8 @@ simultaneamente para YouTube, Twitch, TikTok, Kick e qualquer destino RTMP/RTMPS
 - Node.js + TypeScript (API), React + TypeScript (painel), PostgreSQL, MediaMTX + FFmpeg, Nginx, systemd.
 - Deploy por GitHub Actions + SSH, com rollback.
 
-> **Status:** Etapas 1 e 2 concluídas: infraestrutura e deploy; ingestão RTMP com key própria e motor com um
-> FFmpeg por destino, operado pela CLI `msh` ([docs/OPERATION.md](docs/OPERATION.md)). Painel na Etapa 3.
+> **Status:** Etapas 1 a 3 concluídas: infraestrutura e deploy; ingestão RTMP com key própria e motor com um
+> FFmpeg por destino; destinos e histórico no PostgreSQL e painel web ([docs/OPERATION.md](docs/OPERATION.md)).
 > Veja [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Arquitetura (resumo)
@@ -38,6 +38,7 @@ nvm use            # Node 24 (.nvmrc)
 npm ci
 npm run ci         # lint + typecheck + testes + build
 bash scripts/test-e2e.sh   # ponta a ponta com MediaMTX e FFmpeg reais (precisa de ffmpeg)
+bash scripts/test-pg.sh --e2e   # testes com PostgreSQL real (sobe um banco temporário) + ponta a ponta com banco
 npm run dev -w @msh/web
 npm start -w @msh/api   # após build
 cp .env.example .env    # nunca versionar o .env

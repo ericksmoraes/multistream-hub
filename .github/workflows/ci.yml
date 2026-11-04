@@ -14,6 +14,18 @@ jobs:
   build-test:
     name: build-test
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: msh_test
+          POSTGRES_PASSWORD: msh_test
+          POSTGRES_DB: msh_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U msh_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL_TEST: postgresql://msh_test:msh_test@127.0.0.1:5432/msh_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,8 +52,20 @@ jobs:
       - run: bash scripts/test-deploy-local.sh
 
   e2e:
-    name: e2e (MediaMTX + FFmpeg reais)
+    name: e2e (MediaMTX + FFmpeg + PostgreSQL reais)
     runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: msh_test
+          POSTGRES_PASSWORD: msh_test
+          POSTGRES_DB: msh_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U msh_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      E2E_DATABASE_URL: postgresql://msh_test:msh_test@127.0.0.1:5432/msh_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

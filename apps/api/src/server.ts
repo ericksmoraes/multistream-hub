@@ -1,10 +1,15 @@
 import { readFileSync } from "node:fs";
 import { buildAuthServer, buildServer } from "./app.js";
 import { configProblems, loadConfig } from "./config.js";
+import { MemoryAdminSessions, PgAdminSessions, type AdminSessions } from "./db/admin-sessions.js";
+import { MemoryHistory, PgHistory, type HistoryReader } from "./db/history.js";
+import { createPool, importLegacy, runMigrations } from "./db/migrate.js";
+import { PgStore } from "./db/pg-store.js";
 import { SecretBox } from "./engine/crypto.js";
 import { Engine } from "./engine/engine.js";
 import { mediamtxProbe } from "./engine/mediamtx.js";
 import { EngineStore } from "./engine/store.js";
+import type { HistorySink, Store } from "./engine/types.js";
 import { log } from "./log.js";
 
 const cfg = loadConfig();
@@ -22,37 +27,68 @@ if (problems.length) {
   process.exit(1); // health check falha => msh-activate reverte a release
 }
 
-const box = new SecretBox(cfg.encryptionKeyHex);
-const store = new EngineStore(cfg.dataDir, box);
-const engine = new Engine({
-  store,
-  probe: mediamtxProbe(cfg.mediamtxApiUrl, cfg.ingestPath),
-  ffmpegPath: cfg.ffmpegPath,
-  inputUrl: `${cfg.mediamtxRtmpUrl}/${cfg.ingestPath}`,
-  ingestPath: cfg.ingestPath,
-  ingestUser: cfg.ingestUser,
-  liveLockPath: cfg.liveLockPath,
-  disarmAfterSeconds: cfg.disarmAfterSeconds,
-  pollIntervalMs: cfg.pollIntervalMs,
-});
+async function main(): Promise<void> {
+  const box = new SecretBox(cfg.encryptionKeyHex);
+  let store: Store;
+  let history: HistorySink & HistoryReader;
+  let sessions: AdminSessions;
+  const pool = cfg.databaseUrl ? createPool(cfg.databaseUrl) : null;
 
-const api = buildServer(version, { engine, adminToken: cfg.adminToken });
-const auth = buildAuthServer(engine);
+  if (pool) {
+    await runMigrations(pool);
+    await importLegacy(pool, box, cfg.dataDir);
+    const pgHistory = new PgHistory(pool);
+    await pgHistory.startup();
+    store = await new PgStore(pool, box).load();
+    history = pgHistory;
+    sessions = new PgAdminSessions(pool);
+    log("info", "storage", { backend: "postgresql" });
+  } else {
+    store = new EngineStore(cfg.dataDir, box);
+    history = new MemoryHistory();
+    sessions = new MemoryAdminSessions();
+    log("warn", "storage", { backend: "arquivo (DATABASE_URL não definido: só para desenvolvimento)" });
+  }
 
-api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
-auth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
-engine.start();
-
-let closing = false;
-for (const sig of ["SIGTERM", "SIGINT"] as const) {
-  process.on(sig, () => {
-    if (closing) return;
-    closing = true;
-    log("info", "shutting down", { signal: sig });
-    void engine.stop().finally(() => {
-      api.close();
-      auth.close();
-      process.exit(0);
-    });
+  const engine = new Engine({
+    store,
+    history,
+    probe: mediamtxProbe(cfg.mediamtxApiUrl, cfg.ingestPath),
+    ffmpegPath: cfg.ffmpegPath,
+    inputUrl: `${cfg.mediamtxRtmpUrl}/${cfg.ingestPath}`,
+    ingestPath: cfg.ingestPath,
+    ingestUser: cfg.ingestUser,
+    ...(cfg.publicRtmpUrl.includes("IP_DO_SERVIDOR") ? {} : { publicRtmpUrl: cfg.publicRtmpUrl }),
+    liveLockPath: cfg.liveLockPath,
+    disarmAfterSeconds: cfg.disarmAfterSeconds,
+    pollIntervalMs: cfg.pollIntervalMs,
   });
+
+  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, history });
+  const auth = buildAuthServer(engine);
+  api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
+  auth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
+  engine.start();
+
+  let closing = false;
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.on(sig, () => {
+      if (closing) return;
+      closing = true;
+      log("info", "shutting down", { signal: sig });
+      void (async () => {
+        await engine.stop();
+        api.closeAllConnections();
+        api.close();
+        auth.close();
+        if (history instanceof PgHistory) await history.flush();
+        await pool?.end();
+      })().finally(() => process.exit(0));
+    });
+  }
 }
+
+main().catch((e: unknown) => {
+  log("error", "startup failed", { error: (e as Error).message });
+  process.exit(1);
+});

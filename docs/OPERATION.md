@@ -1,8 +1,26 @@
-# Operação (Etapa 2)
+# Operação
 
-Até o painel da Etapa 3, o motor é operado pela linha de comando `msh`, no servidor (pede `sudo`).
+O motor é operado pelo **painel** (`http://IP_DO_SERVIDOR/`, só dos IPs liberados) ou pela linha de comando
+`msh` no servidor (pede `sudo`). Os dois fazem as mesmas coisas.
 
-## 1. Gerar a key do OBS
+## Painel
+
+Entre com o token de acesso (`sudo grep ADMIN_API_TOKEN /etc/multistream-hub/api.env`). A sessão dura 12 horas.
+
+- **Faixa do topo**: vermelha "No ar", amarela "Armado" (aguardando o OBS ou sem destino no ar) ou cinza
+  "Fora do ar". O botão ao lado arma ou desarma o motor.
+- **Painel**: um destino por linha, com estado, bitrate, fps, tempo no ar, reinícios e último erro.
+- **Destinos**: cadastro e edição. A stream key só pode ser escrita; deixe o campo em branco para manter a atual.
+- **Key do OBS**: gera uma nova key e mostra o servidor e a chave para copiar, uma única vez.
+- **Histórico**: lives (início, duração, destinos, falhas) e eventos; clique numa live para ver os eventos dela.
+
+Durante uma live, desarmar, reiniciar, desabilitar, editar a URL/key e remover pedem confirmação.
+
+> Até a Etapa 6 o painel usa HTTP sem TLS: use-o só pela rede interna.
+
+## Linha de comando
+
+### 1. Gerar a key do OBS
 
 ```bash
 sudo msh ingest rotate
@@ -20,7 +38,7 @@ A key só aparece nesse momento; o servidor guarda apenas o hash. Rodar o comand
 invalida a anterior, sem reiniciar nada. Se o endereço do servidor mostrado estiver errado, ajuste
 `PUBLIC_RTMP_URL` em `/etc/multistream-hub/api.env` e rode `sudo systemctl restart msh-api` (fora de live).
 
-## 2. Cadastrar destinos
+### 2. Cadastrar destinos
 
 A stream key do destino é pedida sem aparecer na tela (ou lida da entrada padrão). Ela nunca é passada como
 argumento, para não ficar no histórico do shell.
@@ -36,9 +54,12 @@ Opções: `--mode auto` (padrão: passthrough quando a fonte é H.264+AAC, senã
 `transcode`; `--bitrate` (kbps de vídeo, só no transcode, padrão 6000); `--disabled` (cria desabilitado).
 
 Outros comandos: `msh dest list`, `msh dest key ID` (troca a key), `msh dest set ID --url ...`,
-`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`.
+`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`.
 
-## 3. Transmitir
+Um destino com a mesma URL e a mesma key de outro é recusado. Os repetidos que vieram da Etapa 2 aparecem como
+**DUPLICADO** e ficam desabilitados: troque a URL ou a key (`msh dest key ID`) ou remova (`msh dest rm ID`).
+
+### 3. Transmitir
 
 ```bash
 sudo msh arm      # libera a saída para os destinos habilitados
@@ -69,10 +90,13 @@ journalctl -u msh-mediamtx -f   # conexões RTMP
 | OBS: "Falha ao conectar" | IP do OBS fora do `OBS_IPS` (UFW) ou key errada (aparece `ingest denied` no log da API) |
 | Destino em `backoff` | URL/key do destino erradas ou plataforma recusando; veja "último erro" no `msh status` |
 | `MediaMTX inacessível` | `systemctl status msh-mediamtx` |
+| Todos os destinos caem por ~2 s e voltam | O OBS reconectou e o MediaMTX trocou a conexão de entrada; fica no histórico como falha |
+| Painel não entra ("muitas tentativas") | 5 tokens errados em 1 minuto bloqueiam o IP por 1 minuto |
 
 ## API
 
 As mesmas operações existem em HTTP, em `/api/engine/*` (via Nginx, só IPs do painel) com o cabeçalho
-`Authorization: Bearer <ADMIN_API_TOKEN>`: `GET status`, `POST arm|disarm`, `POST ingest/rotate`,
-`GET|POST destinations`, `GET|PATCH|DELETE destinations/:id`, `POST destinations/:id/restart`.
+`Authorization: Bearer <ADMIN_API_TOKEN>`: `GET status`, `GET stream` (SSE), `POST arm|disarm`, `POST ingest/rotate`,
+`GET|POST destinations`, `GET|PATCH|DELETE destinations/:id`, `POST destinations/:id/restart`,
+`GET history/sessions`, `GET history/events?destination=&session=&limit=`. Destino duplicado responde 409.
 Nenhuma resposta contém stream keys de destino. O token é provisório até a autenticação da Etapa 6.
