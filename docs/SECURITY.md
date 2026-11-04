@@ -14,6 +14,9 @@
 - **CA própria**: a chave da CA (`/etc/multistream-hub/tls/ca.key`, 600) assina o certificado do painel. Quem a obtiver pode se passar pelo painel para quem confia nela: faça backup cifrado e não a copie para outros lugares. Confira a impressão digital (`msh tls ca`) antes de instalar o `ca.crt` num computador.
 - **Link Health Check**: conexões de saída só para os hosts cadastrados como destino; envia apenas o C0+C1 do handshake RTMP (nunca app, key ou publish); TLS validado com a cadeia do sistema (`rejectUnauthorized`).
 - **Live Test**: publicação real só com o nome do destino digitado (validado na API); path `test` do MediaMTX só aceita publicação do próprio servidor com credencial de uso único; nunca roda com o motor armado.
+- **Contagem de público (1.1)**: chave do YouTube e aplicativos da Twitch/Kick gravados cifrados (mesma chave das stream keys), só leitura de dados públicos, nunca devolvidos pela API.
+- **IP de internet (1.1)**: descoberto consultando `https://api.ipify.org` (cache de 15 min). Para não consultar, `PUBLIC_IP_LOOKUP=off` no `api.env`.
+- **Tela do OBS (1.1)**: um quadro-chave do sinal, gerado sob demanda por um FFmpeg separado que lê do MediaMTX local; acessível só a usuários logados.
 - **Backup (Etapa 7)**: arquivo cifrado (AES-256, senha aleatória de 256 bits em `backup.conf`, 600) com assinatura HMAC verificada antes de qualquer restauração; a senha precisa ser guardada fora do servidor. Cópias remotas via rclone ou pasta montada.
 - **Backup (o que guardar)**: o banco guarda as keys cifradas; sem o `STREAM_KEY_ENCRYPTION_KEY` (em `api.env`) elas não podem ser recuperadas. Faça backup dos dois, separadamente.
 - **Pendente (Etapa 6)**: autenticação, brute force, CSRF, rate limiting, sessões, auditoria, TLS, hardening final.

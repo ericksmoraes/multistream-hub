@@ -6,7 +6,7 @@ import type { Mode, ValidDestination } from "../engine/validate.js";
 
 interface Row {
   id: string; name: string; url: string; stream_key_enc: string; key_fingerprint: string;
-  flagged_duplicate: boolean; enabled: boolean; mode: Mode; video_bitrate_kbps: number | null;
+  flagged_duplicate: boolean; enabled: boolean; mode: Mode; video_bitrate_kbps: number | null; audience_channel: string | null;
   created_at: Date; updated_at: Date;
 }
 
@@ -14,6 +14,7 @@ const toDest = (r: Row): StoredDestination => ({
   id: r.id, name: r.name, url: r.url, streamKeyEnc: r.stream_key_enc, keyFingerprint: r.key_fingerprint,
   flaggedDuplicate: r.flagged_duplicate, enabled: r.enabled, mode: r.mode,
   ...(r.video_bitrate_kbps !== null ? { videoBitrateKbps: r.video_bitrate_kbps } : {}),
+  ...(r.audience_channel ? { audienceChannel: r.audience_channel } : {}),
   createdAt: r.created_at.toISOString(), updatedAt: r.updated_at.toISOString(),
 });
 
@@ -71,9 +72,9 @@ export class PgStore implements Store {
     this.assertUnique(fp);
     try {
       const r = await this.pool.query<Row>(
-        `INSERT INTO destinations (id, name, url, stream_key_enc, key_fingerprint, enabled, mode, video_bitrate_kbps)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
-        [randomUUID(), v.name, v.url, this.box.encrypt(v.streamKey), fp, v.enabled ?? true, v.mode ?? "auto", v.videoBitrateKbps ?? null],
+        `INSERT INTO destinations (id, name, url, stream_key_enc, key_fingerprint, enabled, mode, video_bitrate_kbps, audience_channel)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,
+        [randomUUID(), v.name, v.url, this.box.encrypt(v.streamKey), fp, v.enabled ?? true, v.mode ?? "auto", v.videoBitrateKbps ?? null, v.audienceChannel ?? null],
       );
       const d = toDest(r.rows[0]!);
       this.dests.set(d.id, d);
@@ -100,11 +101,12 @@ export class PgStore implements Store {
     if (v.enabled !== undefined) next.enabled = v.enabled;
     if (v.mode !== undefined) next.mode = v.mode;
     if (v.videoBitrateKbps !== undefined) next.videoBitrateKbps = v.videoBitrateKbps;
+    if (v.audienceChannel !== undefined) { if (v.audienceChannel) next.audienceChannel = v.audienceChannel; else delete next.audienceChannel; }
     try {
       const r = await this.pool.query<Row>(
         `UPDATE destinations SET name=$2, url=$3, stream_key_enc=$4, key_fingerprint=$5, flagged_duplicate=$6,
-           enabled=$7, mode=$8, video_bitrate_kbps=$9, updated_at=now() WHERE id=$1 RETURNING *`,
-        [id, next.name, next.url, next.streamKeyEnc, next.keyFingerprint, next.flaggedDuplicate, next.enabled, next.mode, next.videoBitrateKbps ?? null],
+           enabled=$7, mode=$8, video_bitrate_kbps=$9, audience_channel=$10, updated_at=now() WHERE id=$1 RETURNING *`,
+        [id, next.name, next.url, next.streamKeyEnc, next.keyFingerprint, next.flaggedDuplicate, next.enabled, next.mode, next.videoBitrateKbps ?? null, next.audienceChannel ?? null],
       );
       if (!r.rowCount) return undefined;
       const d = toDest(r.rows[0]!);

@@ -30,6 +30,10 @@ auditoria.
 | `POST /engine/arm` · `/engine/disarm` | operador | Arma (encerra um teste em andamento) · desarma |
 | `GET /engine/ingest` · `POST /engine/ingest/rotate` | leitura · admin | Estado da key do OBS · nova key `{user, key}` (única vez) |
 | `GET /engine/platforms` | leitura | Catálogo de plataformas |
+| `GET /engine/preview.jpg` | leitura | Quadro atual do sinal (JPEG; 204 sem sinal) |
+| `GET /engine/server` | leitura | `{localIps, publicIp}` |
+| `GET /engine/security` | leitura | `{secure, issues:[{id, level, message}]}` |
+| `GET` · `PUT /engine/audience/providers` | leitura · admin | Quais plataformas têm credencial · `{provider, apiKey?, clientId?, clientSecret?, remove?}` |
 | `GET /engine/destinations` · `POST` | leitura · admin | Lista · cria `{name, url, streamKey, mode?, enabled?, videoBitrateKbps?}` |
 | `GET` · `PATCH` · `DELETE /engine/destinations/:id` | leitura · admin* · admin | *operador pode só `{enabled}` |
 | `POST /engine/destinations/:id/restart` | operador | Reinicia a conexão |

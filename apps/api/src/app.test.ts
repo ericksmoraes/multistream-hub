@@ -245,6 +245,19 @@ test("auditoria: ações registradas sem segredos; cadeia íntegra; adulteraçã
   });
 });
 
+test("IPs do servidor e avaliação de segurança; sem HTTPS pelo navegador = crítico", async () => {
+  await withApi(async (env) => {
+    const s = (await (await env.call("GET", "/engine/server")).json()) as { localIps: string[]; publicIp: string | null };
+    assert.ok(Array.isArray(s.localIps));
+    const viewer = (await userSession(env, "vendo", "viewer")).cookie;
+    const sec = (await (await env.call("GET", "/engine/security", undefined, { cookie: viewer })).json()) as { secure: boolean; issues: Array<{ id: string }> };
+    assert.equal(sec.secure, false);
+    assert.equal(sec.issues[0]!.id, "no_https");
+    const via = (await (await env.call("GET", "/engine/security", undefined, { cookie: viewer, headers: { "x-forwarded-proto": "https" } })).json()) as { issues: Array<{ id: string }> };
+    assert.ok(!via.issues.some((i) => i.id === "no_https"));
+  });
+});
+
 test("SSE envia o status e exige identificação", async () => {
   await withApi(async ({ call, base }) => {
     assert.equal((await call("GET", "/engine/stream", undefined, { bearer: false })).status, 401);

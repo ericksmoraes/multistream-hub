@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.1.0
+- Botões **Play** e **Stop** no lugar de Armar/Encerrar.
+- **Tela do OBS** no painel: um quadro do sinal que chega ao servidor a cada 5 s (também durante o Live Test com
+  fonte sintética).
+- **Público somado** das plataformas com API oficial: YouTube (chave de API), Twitch e Kick (aplicativo de
+  desenvolvedor). Credenciais cifradas, configuradas em Configurações; o canal de cada destino em Destinos > Editar.
+  TikTok, Instagram, Facebook e X aparecem como "sem contagem".
+- Barra superior com o **IP local** e o **IP de internet** do servidor.
+- O cartão "Sistema seguro" saiu da barra lateral: quando há um problema (sem HTTPS, certificado vencendo, backup
+  atrasado ou falhando, admin sem 2FA, auditoria alterada, muitas falhas de login), aparece um aviso no canto
+  superior direito por 5 segundos.
+
 ## 1.0.0 — Etapa 7: testes finais, documentação e deploy
 - Backup diário cifrado (banco, `api.env`, certificados, MediaMTX) com retenção de 14 dias, cópias para pastas
   montadas (NFS/SMB) e para qualquer serviço do rclone (OneDrive, Google Drive, S3, SMB, SFTP…); `msh backup`,

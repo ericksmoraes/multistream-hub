@@ -6,6 +6,10 @@ import type { HistoryReader } from "./db/history.js";
 import type { HealthMonitor } from "./engine/health.js";
 import type { LiveTestRunner, TestSpecInput } from "./engine/livetest.js";
 import { PLATFORMS } from "./engine/platforms.js";
+import { PROVIDERS, type AudienceService, type Provider } from "./engine/audience.js";
+import type { PreviewService } from "./engine/preview.js";
+import type { SecurityService } from "./engine/security.js";
+import type { ServerInfo } from "./engine/server-info.js";
 import { safeEqual } from "./engine/crypto.js";
 import type { AuthRequest, Engine } from "./engine/engine.js";
 import { ConflictError, DuplicateError } from "./engine/types.js";
@@ -28,6 +32,10 @@ export interface AppDeps {
   sseIntervalMs?: number;
   health?: HealthMonitor;
   tests?: LiveTestRunner;
+  audience?: AudienceService;
+  preview?: PreviewService;
+  security?: SecurityService;
+  serverInfo?: ServerInfo;
 }
 
 class HttpError extends Error {
@@ -306,6 +314,35 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
       }));
     }
     if (method === "GET" && path === "/engine/platforms") return send(res, 200, PLATFORMS);
+    if (method === "GET" && path === "/engine/preview.jpg") {
+      const jpeg = await deps.preview?.get(e.previewPath());
+      if (!jpeg) return void res.writeHead(204, { "cache-control": "no-store" }).end();
+      res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store", "content-length": String(jpeg.length) });
+      return void res.end(jpeg);
+    }
+    if (method === "GET" && path === "/engine/server") {
+      const si = deps.serverInfo;
+      return send(res, 200, { localIps: si?.localIps() ?? [], publicIp: (await si?.publicIp()) ?? null });
+    }
+    if (method === "GET" && path === "/engine/security") {
+      const issues = (await deps.security?.issues()) ?? [];
+      if (req.headers["x-forwarded-proto"] !== "https" && ctx.via === "cookie")
+        issues.unshift({ id: "no_https", level: "critical", message: "Conexão sem HTTPS: use https:// no endereço" });
+      return send(res, 200, { secure: issues.length === 0, issues });
+    }
+    if (path === "/engine/audience/providers") {
+      if (!deps.audience) throw new HttpError(404, "not_found");
+      if (method === "GET") return send(res, 200, deps.audience.configured());
+      if (method === "PUT") {
+        need(ctx, "admin");
+        const b = (await readJson(req)) as { provider?: unknown; apiKey?: unknown; clientId?: unknown; clientSecret?: unknown; remove?: unknown };
+        if (!PROVIDERS.includes(b.provider as Provider)) throw new HttpError(400, "invalid_provider", "plataforma deve ser youtube, twitch ou kick");
+        try {
+          await deps.audience.setCredentials(b.provider as Provider, b.remove === true ? null : { apiKey: b.apiKey as string, clientId: b.clientId as string, clientSecret: b.clientSecret as string });
+        } catch (err) { throw new HttpError(400, "invalid_credentials", (err as Error).message); }
+        return send(res, 200, deps.audience.configured());
+      }
+    }
     if (seg[1] === "tests") {
       const t = deps.tests;
       if (!t) throw new HttpError(404, "not_found");

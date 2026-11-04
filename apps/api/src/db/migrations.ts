@@ -138,4 +138,16 @@ CREATE INDEX audit_log_at_idx ON audit_log (at DESC);
 CREATE INDEX audit_log_actor_idx ON audit_log (actor, at DESC);
 `,
   },
+  {
+    id: "005_v1_1_publico",
+    sql: `
+ALTER TABLE destinations ADD COLUMN audience_channel text CHECK (audience_channel ~ '^[A-Za-z0-9_.@-]{2,64}$');
+-- credenciais das APIs de contagem de público (cifradas com STREAM_KEY_ENCRYPTION_KEY)
+CREATE TABLE audience_providers (
+  provider   text PRIMARY KEY CHECK (provider IN ('youtube','twitch','kick')),
+  creds_enc  text NOT NULL CHECK (creds_enc LIKE 'v1:%'),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+`,
+  },
 ];

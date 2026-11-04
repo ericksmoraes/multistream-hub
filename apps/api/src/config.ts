@@ -16,6 +16,9 @@ export interface Config {
   disarmAfterSeconds: number;
   pollIntervalMs: number;
   databaseUrl: string;
+  tlsCertPath: string;
+  backupStatusPath: string;
+  publicIpLookup: string | null;
   health: { intervalSeconds: number; staleSeconds: number; concurrency: number; timeoutMs: number; latencyWarnMs: number; certWarnDays: number };
 }
 
@@ -49,6 +52,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       latencyWarnMs: num(env.HEALTH_LATENCY_WARN_MS, 300),
       certWarnDays: num(env.HEALTH_CERT_WARN_DAYS, 14),
     },
+    tlsCertPath: env.TLS_CERT_PATH ?? "/etc/multistream-hub/tls/server.crt",
+    backupStatusPath: env.BACKUP_STATUS_PATH ?? "/var/lib/multistream-hub/backup.status",
+    publicIpLookup: env.PUBLIC_IP_LOOKUP === "off" ? null : (env.PUBLIC_IP_LOOKUP || "https://api.ipify.org?format=json"),
     databaseUrl: env.DATABASE_URL && !env.DATABASE_URL.includes("CHANGE_ME") ? env.DATABASE_URL : "",
   };
 }

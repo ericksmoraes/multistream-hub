@@ -46,6 +46,7 @@ export interface Destination {
   worker: Worker | null;
   health: Health | null;
   platform: string | null;
+  audienceChannel: string | null;
 }
 export interface Status {
   armed: boolean;
@@ -55,7 +56,15 @@ export interface Status {
   ingest: { configured: boolean; user: string; path: string; rotatedAt: string | null; server?: string };
   destinations: Destination[];
   test: TestStatus | null;
+  audience?: AudienceSnapshot;
 }
+export interface AudienceSnapshot {
+  total: number | null;
+  counted: number;
+  updatedAt: string | null;
+  destinations: Array<{ destinationId: string; name: string; platform: string | null; viewers: number | null; status: "ok" | "offline" | "unsupported" | "no_channel" | "no_credentials" | "error"; message?: string }>;
+}
+export const fmtViewers = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 10_000 ? `${(n / 1000).toFixed(1)}K` : n.toLocaleString("pt-BR"));
 export type TestOutput = "internal" | "twitch_bandwidth" | "real";
 export type Verdict = "aprovado" | "alertas" | "reprovado";
 export interface TestStatus {

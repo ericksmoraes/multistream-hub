@@ -166,6 +166,12 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     assert.equal((await worker("d2"))!.mode, "transcode");
     await waitFor(async () => ((await worker("d3"))?.restarts ?? 0) >= 2, 15_000);
     assert.ok(existsSync(lock), "live.lock existe durante a live");
+    // tela do OBS: um JPEG de verdade gerado do sinal que chega ao MediaMTX
+    const pv = await fetch(`http://127.0.0.1:${P.api}/engine/preview.jpg`, { headers: { authorization: `Bearer ${TOKEN}` } });
+    const img = Buffer.from(await pv.arrayBuffer());
+    assert.equal(pv.headers.get("content-type"), "image/jpeg");
+    assert.deepEqual([img[0], img[1]], [0xff, 0xd8], "começa como JPEG");
+    assert.ok(img.length > 2000);
     const d1h = (await status()).destinations.find((d) => d.name === "d1") as unknown as { health: { status: string; source: string } };
     assert.deepEqual([d1h.health.status, d1h.health.source], ["healthy", "live"], "destino no ar não é sondado");
     assert.equal((await status()).live, true);

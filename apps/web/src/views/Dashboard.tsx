@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, duration, type Destination, type Status } from "../api";
+import { api, duration, fmtViewers, type Destination, type Status } from "../api";
 import { IAlert, IBroadcast, ICheck, IChart, IClock, IDots, IFlask, IGauge, IHeart, IInfo, IPlay, IPlus, IRefresh, IStop, ITargets, Logo } from "../icons";
 import { useCan } from "../role";
 import { AreaChart, Card, Donut, PlatformBadge, Signal, Sparkline } from "../ui";
@@ -50,7 +50,7 @@ export function Dashboard({ status, series, user }: { status: Status; series: Po
         <DestCard dests={dests} live={status.live} />
         <HealthCard dests={dests} />
         <TestCard />
-        <Analytics status={status} series={series} running={running.length} active={active.length} />
+        <Analytics status={status} series={series} />
         <Activity />
       </div>
     </div>
@@ -62,10 +62,10 @@ function Hero({ status, user, canOperate }: { status: Status; user: string; canO
   const { armed, live, source } = status;
   const title = live ? "Transmissão ativa" : armed ? (source.ready ? "Armado: conectando destinos" : "Armado: aguardando o OBS") : status.test ? "Live Test em andamento" : "Fora do ar";
   async function toggle() {
-    if (armed && !confirm(live ? "Encerrar a transmissão para todos os destinos? O OBS pode continuar publicando." : "Desarmar o motor?")) return;
+    if (armed && !confirm(live ? "Parar a transmissão para todos os destinos? O OBS pode continuar publicando." : "Parar (desarmar o motor)?")) return;
     if (!armed) {
       const bad = status.destinations.filter((d) => d.enabled && !d.flaggedDuplicate && d.health?.status === "unreachable").map((d) => d.name);
-      const msg = `Armar o motor? Os destinos habilitados começam a transmitir assim que o OBS publicar.${status.test ? "\n\nO Live Test em andamento será encerrado." : ""}${bad.length ? `\n\nAtenção: ${bad.join(", ")} não respondeu na última verificação de link.` : ""}`;
+      const msg = `Iniciar? Os destinos habilitados começam a transmitir assim que o OBS publicar.${status.test ? "\n\nO Live Test em andamento será encerrado." : ""}${bad.length ? `\n\nAtenção: ${bad.join(", ")} não respondeu na última verificação de link.` : ""}`;
       if (!confirm(msg)) return;
     }
     setBusy(true);
@@ -88,22 +88,52 @@ function Hero({ status, user, canOperate }: { status: Status; user: string; canO
           {canOperate && (
             <div className="livebox-actions">
               {armed
-                ? <button className="btn-danger" disabled={busy} onClick={() => void toggle()}><IStop size={16} /> Encerrar</button>
-                : <button className="btn-primary" disabled={busy} onClick={() => void toggle()}><IPlay size={16} /> Armar</button>}
+                ? <button className="btn-danger" disabled={busy} onClick={() => void toggle()}><IStop size={16} /> Stop</button>
+                : <button className="btn-play" disabled={busy} onClick={() => void toggle()}><IPlay size={16} /> Play</button>}
             </div>
           )}
         </div>
-        <div className="livebox-src">
-          {live && <span className="badge-live">LIVE</span>}
-          <IBroadcast size={44} />
-          <strong>{source.ready ? "OBS publicando" : source.reachable ? "OBS sem sinal" : "MediaMTX inacessível"}</strong>
-          <span className="muted small">{source.ready ? `${source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")} · há ${duration(since(source.readyTime))}` : "inicie a transmissão no OBS"}</span>
-          {source.disarmInSeconds !== null && <span className="warn small">desarma em {source.disarmInSeconds}s sem o OBS</span>}
-        </div>
+        <Preview status={status} />
       </div>
     </section>
   );
 }
+
+/** Tela do OBS (um quadro a cada 5 s) e o público somado das plataformas. */
+function Preview({ status }: { status: Status }) {
+  const { source, live } = status;
+  const hasSignal = source.ready || status.test?.source === "synthetic";
+  const [tick, setTick] = useState(0);
+  const [ok, setOk] = useState(false);
+  useEffect(() => {
+    if (!hasSignal) { setOk(false); return; }
+    const t = setInterval(() => setTick((n) => n + 1), 5000);
+    return () => clearInterval(t);
+  }, [hasSignal]);
+  const a = status.audience;
+  const tip = a?.destinations.map((d) => `${d.name}: ${d.status === "ok" ? fmtViewers(d.viewers ?? 0) : { offline: "fora do ar", unsupported: "sem contagem", no_channel: "canal não configurado", no_credentials: "sem credencial", error: d.message ?? "erro" }[d.status as Exclude<typeof d.status, "ok">]}`).join("\n");
+  return (
+    <div className={`livebox-src${ok && hasSignal ? " has-img" : ""}`}>
+      {hasSignal && <img src={`/api/engine/preview.jpg?t=${tick}`} alt="Tela do OBS" onLoad={() => setOk(true)} onError={() => setOk(false)} />}
+      {live && <span className="badge-live">LIVE</span>}
+      {(!ok || !hasSignal) && (
+        <>
+          <IBroadcast size={44} />
+          <strong>{source.ready ? "OBS publicando" : source.reachable ? "OBS sem sinal" : "MediaMTX inacessível"}</strong>
+          <span className="muted small">{source.ready ? `${source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")} · há ${duration(since(source.readyTime))}` : "inicie a transmissão no OBS"}</span>
+        </>
+      )}
+      {ok && hasSignal && source.ready && <span className="src-caption small">{source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")} · há {duration(since(source.readyTime))}</span>}
+      {source.disarmInSeconds !== null && <span className="warn small src-warn">para em {source.disarmInSeconds}s sem o OBS</span>}
+      {live && (
+        <span className="viewers" title={tip || "Configure a contagem de público em Configurações"}>
+          <IEye /> {a?.total !== null && a?.total !== undefined ? fmtViewers(a.total) : "–"}
+        </span>
+      )}
+    </div>
+  );
+}
+const IEye = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" /></svg>;
 
 function Stat({ icon, tone, value, label, foot }: { icon: React.ReactNode; tone: string; value: React.ReactNode; label: string; foot?: React.ReactNode }) {
   return (
@@ -204,7 +234,7 @@ function TestCard() {
   );
 }
 
-function Analytics({ status, series, running, active }: { status: Status; series: Point[]; running: number; active: number }) {
+function Analytics({ status, series }: { status: Status; series: Point[] }) {
   const [win, setWin] = useState(120);
   const pts = series.filter((p) => Date.now() - p.t < win * 60_000);
   const avg = pts.length ? pts.reduce((a, p) => a + p.bitrate, 0) / pts.length : 0;
@@ -217,7 +247,7 @@ function Analytics({ status, series, running, active }: { status: Status; series
       <div className="kpis">
         <div><IChart size={22} /><strong className="num">{avg.toFixed(1)} Mbps</strong><span>Bitrate médio</span></div>
         <div><IClock size={22} /><strong className="num">{hms(since(status.liveSince))}</strong><span>Tempo no ar</span></div>
-        <div><ITargets size={22} /><strong className="num">{running}/{active || 0}</strong><span>Destinos no ar</span></div>
+        <div title="Soma do público nas plataformas com contagem (YouTube, Twitch, Kick)"><IEye /><strong className="num">{status.audience?.total != null ? fmtViewers(status.audience.total) : "–"}</strong><span>Público total</span></div>
         <div><IRefresh size={22} /><strong className="num">{restarts}</strong><span>Reconexões</span></div>
       </div>
       {pts.length > 1 ? <AreaChart points={pts.map((p) => p.bitrate)} labels={labels} /> : <p className="muted small center">O gráfico aparece com o painel aberto durante a transmissão.</p>}

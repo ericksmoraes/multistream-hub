@@ -32,6 +32,13 @@ fi
 export BACKUP_PASSPHRASE
 install -d -m 700 "$BACKUP_DIR"
 
+# Estado do último backup para o aviso de segurança do painel (a API lê; não contém segredos).
+STATUS_FILE=/var/lib/multistream-hub/backup.status
+write_status() { # <lastOk ISO|""> <copyFailed true|false> <erro|"">
+  local prev=""; [ -f "$STATUS_FILE" ] && prev="$(sed -n 's/.*"lastOk":"\([^"]*\)".*/\1/p' "$STATUS_FILE")"
+  printf '{"lastOk":"%s","copyFailed":%s,"lastError":"%s"}\n' "${1:-$prev}" "$2" "$3" > "$STATUS_FILE.tmp" 2>/dev/null || return 0
+  chown multistream:multistream "$STATUS_FILE.tmp" 2>/dev/null || true; chmod 600 "$STATUS_FILE.tmp"; mv "$STATUS_FILE.tmp" "$STATUS_FILE"
+}
 set_copies() { grep -v '^BACKUP_COPIES=' "$CONF" > "$CONF.new"; printf 'BACKUP_COPIES="%s"\n' "$1" >> "$CONF.new"; mv "$CONF.new" "$CONF"; chmod 600 "$CONF"; }
 note() { [ -f "$CLI" ] || return 0; ( set -a; . "$ENV_FILE"; set +a; node "$CLI" audit-note "$1" >/dev/null 2>&1 ) || true; }
 db_url() { grep '^DATABASE_URL=' "$ENV_FILE" | cut -d= -f2-; }
@@ -73,8 +80,9 @@ do_backup() {
   date -Iseconds > "$BACKUP_DIR/last_ok"
   echo "Backup criado: $out ($(du -h "$out" | cut -f1))"
   if [ -n "${BACKUP_COPIES// /}" ]; then
-    copy_out "$out" || { note backup.copy_failed; echo "O backup local foi criado, mas alguma cópia falhou." >&2; return 2; }
+    copy_out "$out" || { write_status "$(cat "$BACKUP_DIR/last_ok")" true ""; note backup.copy_failed; echo "O backup local foi criado, mas alguma cópia falhou." >&2; return 2; }
   fi
+  write_status "$(cat "$BACKUP_DIR/last_ok")" false ""
   note backup.ok
 }
 
@@ -113,7 +121,7 @@ do_restore() {
 }
 
 case "${1:-agora}" in
-  agora|now) do_backup ;;
+  agora|now) trap 'write_status "" false "falhou"' ERR; do_backup ;;
   lista) ls -lh "$BACKUP_DIR"/msh-*.tar.enc 2>/dev/null || echo "Nenhum backup ainda."; [ -f "$BACKUP_DIR/last_ok" ] && echo "Último backup bem-sucedido: $(cat "$BACKUP_DIR/last_ok")" ;;
   config) grep -v '^BACKUP_PASSPHRASE=' "$CONF" ;;
   senha) echo "Senha dos backups (guarde num gerenciador de senhas, FORA deste servidor):"; echo "$BACKUP_PASSPHRASE" ;;

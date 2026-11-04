@@ -81,6 +81,7 @@ export class EngineStore implements Store {
       id: randomUUID(), name: v.name, url: v.url, streamKeyEnc: this.box.encrypt(v.streamKey),
       keyFingerprint: fp, flaggedDuplicate: false, enabled: v.enabled ?? true, mode: v.mode ?? "auto",
       ...(v.videoBitrateKbps !== undefined ? { videoBitrateKbps: v.videoBitrateKbps } : {}),
+      ...(v.audienceChannel ? { audienceChannel: v.audienceChannel } : {}),
       createdAt: now, updatedAt: now,
     };
     this.data.destinations.push(d);
@@ -105,6 +106,7 @@ export class EngineStore implements Store {
     if (v.enabled !== undefined) d.enabled = v.enabled;
     if (v.mode !== undefined) d.mode = v.mode;
     if (v.videoBitrateKbps !== undefined) d.videoBitrateKbps = v.videoBitrateKbps;
+    if (v.audienceChannel !== undefined) { if (v.audienceChannel) d.audienceChannel = v.audienceChannel; else delete d.audienceChannel; }
     d.updatedAt = new Date().toISOString();
     this.save();
     return { ...d };

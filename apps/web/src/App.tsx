@@ -9,6 +9,7 @@ import { useStatus } from "./useStatus";
 import { About } from "./views/About";
 import { Account } from "./views/Account";
 import { Audit } from "./views/Audit";
+import { AudienceSettings } from "./views/AudienceSettings";
 import { Dashboard } from "./views/Dashboard";
 import { Destinations } from "./views/Destinations";
 import { HealthPage } from "./views/Health";
@@ -80,6 +81,53 @@ export function App() {
   );
 }
 
+/** IP local e IP de internet do servidor. */
+function ServerIps() {
+  const [ips, setIps] = useState<{ localIps: string[]; publicIp: string | null } | null>(null);
+  useEffect(() => { api<{ localIps: string[]; publicIp: string | null }>("GET", "/engine/server").then(setIps).catch(() => undefined); }, []);
+  if (!ips) return <span className="muted num">{location.hostname}</span>;
+  return (
+    <span className="ips muted num">
+      <span title="IP na rede local">Local {ips.localIps[0] ?? location.hostname}</span>
+      {ips.publicIp && <span title="IP de internet do servidor"> · Internet {ips.publicIp}</span>}
+    </span>
+  );
+}
+
+/** Aviso pequeno no canto superior direito, por 5 s, quando a avaliação de segurança encontra problemas. */
+function SecurityToast() {
+  const [issues, setIssues] = useState<Array<{ id: string; level: string; message: string }>>([]);
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    let last = "";
+    const check = () => api<{ secure: boolean; issues: Array<{ id: string; level: string; message: string }> }>("GET", "/engine/security").then((r) => {
+      const sig = r.issues.map((i) => i.id).join(",");
+      if (!r.secure && sig !== last) { setIssues(r.issues); setShow(true); }
+      last = sig;
+    }).catch(() => undefined);
+    void check();
+    const t = setInterval(() => void check(), 5 * 60_000);
+    return () => clearInterval(t);
+  }, []);
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(() => setShow(false), 5000);
+    return () => clearTimeout(t);
+  }, [show, issues]);
+  if (!show || !issues.length) return null;
+  const critical = issues.some((i) => i.level === "critical");
+  return (
+    <div className={`toast ${critical ? "toast-bad" : "toast-warn"}`} role="alert">
+      <IShield size={22} />
+      <div>
+        <strong>{critical ? "Sistema inseguro" : "Atenção à segurança"}</strong>
+        <ul>{issues.slice(0, 3).map((i) => <li key={i.id}>{i.message}</li>)}</ul>
+      </div>
+      <button className="iconbtn sm" onClick={() => setShow(false)} aria-label="Fechar">×</button>
+    </div>
+  );
+}
+
 function Clock() {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 1000); return () => clearInterval(t); }, []);
@@ -95,7 +143,7 @@ function Topbar({ me, status, connected, onLogout }: { me: Me; status: Status | 
       <div className="srv">
         <span className={`dot ${connected ? "dot-ok" : "dot-bad"}`} />
         <strong className={connected ? "ok" : "error"}>{connected ? "Servidor online" : "Sem conexão com o servidor"}</strong>
-        <span className="muted num">{location.hostname}</span>
+        <ServerIps />
         {status?.live && <span className="live-pill">AO VIVO</span>}
         {status?.test && <span className="test-pill">TESTE</span>}
       </div>
@@ -148,7 +196,7 @@ function Shell({ me, onLogout, onChange }: { me: Me; onLogout: () => void; onCha
   else if (view === "destinos") page = <Destinations status={status} />;
   else if (view === "saude") page = <HealthPage status={status} />;
   else if (view === "teste") page = <LiveTest status={status} />;
-  else if (view === "config") page = isAdmin ? <Ingest status={status} /> : <About />;
+  else if (view === "config") page = isAdmin ? <div className="config-page"><Ingest status={status} /><AudienceSettings /></div> : <About />;
   else page = <Dashboard status={status} series={series} user={me.user!.username} />;
 
   return (
@@ -160,17 +208,12 @@ function Shell({ me, onLogout, onChange }: { me: Me; onLogout: () => void; onCha
             <a key={n.id} href={`#${n.id}`} aria-current={view === n.id ? "page" : undefined}>{n.icon}<span>{n.label}</span></a>
           ))}
         </nav>
-        <div className="secure-card">
-          <IShield size={30} />
-          <strong>Sistema seguro</strong>
-          <span>HTTPS · acesso restrito por IP{me.user!.totpEnabled ? " · 2FA ativo" : ""}</span>
-          <a href="#conta">Ver detalhes →</a>
-        </div>
         <p className="version">MultiStream Hub v{__APP_VERSION__}</p>
       </aside>
       <div className="content">
         <Topbar me={me} status={status} connected={connected} onLogout={onLogout} />
         <main className="main">{page}</main>
+        <SecurityToast />
       </div>
     </div>
   );

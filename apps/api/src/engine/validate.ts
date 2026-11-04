@@ -11,6 +11,7 @@ export interface DestinationInput {
   enabled?: unknown;
   mode?: unknown;
   videoBitrateKbps?: unknown;
+  audienceChannel?: unknown;
 }
 
 export interface ValidDestination {
@@ -20,6 +21,7 @@ export interface ValidDestination {
   enabled?: boolean;
   mode?: Mode;
   videoBitrateKbps?: number;
+  audienceChannel?: string | null;
 }
 
 export class ValidationError extends Error {
@@ -85,6 +87,13 @@ export function validateDestination(input: DestinationInput, partial: boolean): 
     if (typeof b !== "number" || !Number.isInteger(b) || b < 300 || b > 20000)
       throw new ValidationError("videoBitrateKbps", "videoBitrateKbps deve ser inteiro entre 300 e 20000");
     out.videoBitrateKbps = b;
+  }
+  if (has("audienceChannel")) {
+    const c = input.audienceChannel;
+    if (c === null || c === "") out.audienceChannel = null;
+    else if (typeof c !== "string" || !/^[A-Za-z0-9_.@-]{2,64}$/.test(c.trim()))
+      throw new ValidationError("audienceChannel", "canal: 2 a 64 letras, números, ponto, hífen, sublinhado ou @");
+    else out.audienceChannel = c.trim().replace(/^@/, "");
   }
   return out;
 }

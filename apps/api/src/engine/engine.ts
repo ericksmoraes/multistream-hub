@@ -42,6 +42,7 @@ export interface PublicDestination {
   health: DestinationHealth | null;
   /** Plataforma detectada pelo servidor (youtube, twitch, kick...). */
   platform: string | null;
+  audienceChannel: string | null;
 }
 
 export interface AuthRequest {
@@ -73,6 +74,7 @@ export class Engine {
   private testStopper: ((reason: string) => Promise<void>) | null = null;
   private testPublishToken: string | null = null;
   private testStatus: (() => unknown) | null = null;
+  private extra: (() => Record<string, unknown>) | null = null;
   private stopped = false;
   private liveOpen = false;
   private liveSince: string | null = null;
@@ -223,6 +225,23 @@ export class Engine {
     this.testStopper = fn;
   }
 
+  /** Dados extras no status (ex.: público somado). */
+  attachExtra(fn: (() => Record<string, unknown>) | null): void {
+    this.extra = fn;
+  }
+
+  /** Destinos transmitindo agora. */
+  runningIds(): string[] {
+    return [...this.workers].filter(([, w]) => w.snapshot().state === "running").map(([id]) => id);
+  }
+
+  /** Path do MediaMTX com sinal agora (para a miniatura): o OBS ou, num teste, a fonte sintética. */
+  previewPath(): string | null {
+    if (this.source.ready) return this.o.ingestPath;
+    const t = this.testStatus?.() as { source?: string } | null;
+    return t?.source === "synthetic" ? TEST_PATH : null;
+  }
+
   /** Andamento do Live Test, incluído no status (SSE). */
   attachTestStatus(fn: (() => unknown) | null): void {
     this.testStatus = fn;
@@ -304,6 +323,7 @@ export class Engine {
       },
       destinations: this.listDestinations(),
       test: this.testStatus?.() ?? null,
+      ...(this.extra?.() ?? {}),
     };
   }
 
@@ -326,6 +346,7 @@ export class Engine {
       worker: this.workers.get(d.id)?.snapshot() ?? null,
       health: this.health?.effective(d.id) ?? null,
       platform: detectPlatform(d.url)?.id ?? null,
+      audienceChannel: d.audienceChannel ?? null,
     };
   }
 

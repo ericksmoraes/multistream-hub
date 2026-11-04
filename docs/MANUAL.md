@@ -8,12 +8,19 @@ comando está em [CLI.md](CLI.md). Problemas: [RUNBOOK.md](RUNBOOK.md).
 - **Barra lateral**: Dashboard, Destinos, Health Check, Live Test, Transmissões (histórico), Logs (auditoria),
   Configurações (key do OBS), Segurança (usuários) e Sobre. Logs, Configurações e Segurança aparecem só para
   administradores.
-- **Barra superior**: "Servidor online" (o painel está recebendo o status ao vivo), selo **AO VIVO** ou **TESTE**,
+- **Barra superior**: "Servidor online" (o painel está recebendo o status ao vivo), IP local e IP de internet do
+  servidor, selo **AO VIVO** ou **TESTE**,
   relógio, sua conta (Minha conta, Sair), sino com a quantidade de destinos com erro e o botão de tema claro/escuro.
 - **Dashboard**: o quadro da transmissão mostra o estado (Transmissão ativa, Armado aguardando o OBS ou Fora do ar),
-  o tempo no ar e o botão **Armar**/**Encerrar** (operadores e administradores). Abaixo: destinos configurados, online,
+  o tempo no ar, o botão **Play** (inicia) / **Stop** (para; operadores e administradores), a **tela do OBS**
+  (atualizada a cada 5 s) e o **público somado** das plataformas (olho no canto da tela; passe o mouse para ver por
+  plataforma). Abaixo: destinos configurados, online,
   com erro, bitrate por destino e upload total; a tabela de destinos (o menu de três pontos reinicia, habilita ou
   desabilita); Health Check; atalho para o Live Test; analytics da transmissão e atividade recente.
+
+- **Aviso de segurança**: se algo estiver inseguro (sem HTTPS, certificado vencendo, backup atrasado, admin sem
+  2FA, auditoria alterada, muitas falhas de login), aparece um aviso no canto superior direito por 5 segundos.
+  `sudo msh doctor` detalha.
 
 > O gráfico de analytics é montado com o painel aberto: ele mostra a transmissão desde que a página foi aberta
 > (até 2 horas). O histórico completo das lives fica em Transmissões.
@@ -31,7 +38,7 @@ comando está em [CLI.md](CLI.md). Problemas: [RUNBOOK.md](RUNBOOK.md).
 
 ## Durante a live
 
-1. Clique em **Armar** (confirme). Em poucos segundos cada destino aparece como **Online**, com bitrate e tempo.
+1. Clique em **Play** (confirme). O botão vira **Stop**. Em poucos segundos cada destino aparece como **Online**, com bitrate e tempo.
 2. Acompanhe o **Dashboard**: cada linha da tabela é um destino.
    - **Online** (verde): transmitindo.
    - **Conectando**: abrindo a conexão (normal nos primeiros segundos).
@@ -43,7 +50,7 @@ comando está em [CLI.md](CLI.md). Problemas: [RUNBOOK.md](RUNBOOK.md).
 
 ## Depois da live
 
-1. Encerre no OBS e clique em **Encerrar** (ou deixe: sem o OBS por 2 min, o motor desarma sozinho).
+1. Encerre no OBS e clique em **Stop** (ou deixe: sem o OBS por 2 min, o motor desarma sozinho).
 2. Na aba **Histórico**, a live aparece com duração, destinos e falhas. Clique para ver os eventos.
 
 ## Key do OBS
@@ -68,3 +75,17 @@ cai, mas a próxima conexão do OBS precisa da key nova. A key só aparece no mo
   registro foi alterado. "Exportar CSV" baixa tudo.
 
 A sessão encerra após 30 minutos sem uso ou 12 horas no total.
+
+## Contagem de público
+
+O painel soma os espectadores das plataformas que oferecem essa informação por API oficial:
+
+| Plataforma | O que cadastrar em Configurações > Contagem de público | Canal no destino |
+|---|---|---|
+| YouTube | Chave de API da YouTube Data API v3 (Google Cloud Console) | ID do canal (começa com `UC`) |
+| Twitch | Client ID e Client Secret de um aplicativo em dev.twitch.tv | login do canal |
+| Kick | Client ID e Client Secret de um aplicativo (kick.com > Configurações > Desenvolvedor) | nome do canal na URL |
+
+TikTok, Instagram, Facebook e X não oferecem essa contagem publicamente e aparecem como "sem contagem". A consulta
+acontece a cada 30 s só durante a live. No YouTube, cada live consome cerca de 100 unidades da cota diária gratuita
+(10.000) para achar o vídeo, mais 1 unidade por consulta.

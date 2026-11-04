@@ -43,11 +43,11 @@ async function dump(): Promise<string> {
 }
 
 test("migrações: aplicam uma vez e são idempotentes", { skip }, async () => {
-  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico", "002_etapa4_link_checks", "003_etapa5_live_tests", "004_etapa6_usuarios_auditoria"]);
+  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico", "002_etapa4_link_checks", "003_etapa5_live_tests", "004_etapa6_usuarios_auditoria", "005_v1_1_publico"]);
   assert.deepEqual(await runMigrations(pool), []);
   await Promise.all([runMigrations(pool), runMigrations(pool)]); // concorrentes: o advisory lock serializa
   const t = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
-  assert.equal(t.rows[0].n, 4);
+  assert.equal(t.rows[0].n, 5);
 });
 
 test("importa o engine.json da Etapa 2 uma vez; repetidos entram desabilitados; arquivo intacto", { skip }, async () => {

@@ -16,6 +16,11 @@ import type { AuditRepo, UserRepo } from "./auth/types.js";
 import { MemoryAuditRepo, PgAuditRepo } from "./db/audit.js";
 import { MemoryUserRepo, PgUserRepo } from "./db/users.js";
 import { LiveTestRunner, MemoryLiveTestRepo, type LiveTestRepo } from "./engine/livetest.js";
+import { AudienceService, MemoryAudienceRepo, type AudienceRepo } from "./engine/audience.js";
+import { PgAudienceRepo } from "./db/audience-repo.js";
+import { PreviewService } from "./engine/preview.js";
+import { SecurityService } from "./engine/security.js";
+import { ServerInfo } from "./engine/server-info.js";
 import { EngineStore } from "./engine/store.js";
 import type { HistorySink, Store } from "./engine/types.js";
 import { log } from "./log.js";
@@ -44,6 +49,7 @@ async function main(): Promise<void> {
   let testRepo: LiveTestRepo;
   let users: UserRepo;
   let audit: AuditRepo;
+  let audienceRepo: AudienceRepo;
   const pool = cfg.databaseUrl ? createPool(cfg.databaseUrl) : null;
 
   if (pool) {
@@ -65,6 +71,7 @@ async function main(): Promise<void> {
     const pruned = await au.prune(Number(process.env.AUDIT_RETENTION_DAYS) || 365);
     if (pruned) await au.append({ actor: "sistema", action: "audit.prune", result: "ok", details: { removed: pruned } });
     audit = au;
+    audienceRepo = new PgAudienceRepo(pool);
     log("info", "storage", { backend: "postgresql" });
   } else {
     store = new EngineStore(cfg.dataDir, box);
@@ -74,6 +81,7 @@ async function main(): Promise<void> {
     testRepo = new MemoryLiveTestRepo();
     users = new MemoryUserRepo();
     audit = new MemoryAuditRepo();
+    audienceRepo = new MemoryAudienceRepo();
     log("warn", "storage", { backend: "arquivo (DATABASE_URL não definido: só para desenvolvimento)" });
   }
 
@@ -110,7 +118,14 @@ async function main(): Promise<void> {
   if (await auth.setupRequired()) log("warn", "nenhum usuário do painel: crie o primeiro admin com 'sudo msh user add NOME --role admin'");
   await audit.append({ actor: "sistema", action: "service.start", result: "ok", details: { version } });
 
-  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, users, auth, audit, history, health, tests });
+  const audience = new AudienceService({ store, repo: audienceRepo, box, isLive: () => engine.status().live, activeIds: () => engine.runningIds() });
+  await audience.start();
+  engine.attachExtra(() => ({ audience: audience.snapshot() }));
+  const preview = new PreviewService({ ffmpegPath: cfg.ffmpegPath, rtmpBase: cfg.mediamtxRtmpUrl });
+  const security = new SecurityService({ users, audit, tlsCertPath: cfg.tlsCertPath, backupStatusPath: cfg.backupStatusPath });
+  const serverInfo = new ServerInfo({ lookupUrl: cfg.publicIpLookup });
+
+  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, users, auth, audit, history, health, tests, audience, preview, security, serverInfo });
   const mtxAuth = buildAuthServer(engine);
   api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
   mtxAuth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
@@ -124,6 +139,7 @@ async function main(): Promise<void> {
       log("info", "shutting down", { signal: sig });
       void (async () => {
         health.stop();
+        audience.stop();
         await tests.cancel("serviço encerrado");
         await engine.stop();
         api.closeAllConnections();

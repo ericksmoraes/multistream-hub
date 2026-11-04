@@ -75,6 +75,7 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
   const [mode, setMode] = useState<Mode>(initial?.mode ?? "auto");
   const [bitrate, setBitrate] = useState(String(initial?.videoBitrateKbps ?? 6000));
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
+  const [audience, setAudience] = useState(initial?.audienceChannel ?? "");
   const [error, setError] = useState<{ msg: string; field?: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [platforms, setPlatforms] = useState<Platform[]>([]);
@@ -91,7 +92,7 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    const body: Record<string, unknown> = { name, url, mode, enabled };
+    const body: Record<string, unknown> = { name, url, mode, enabled, audienceChannel: audience.trim() || null };
     if (key) body.streamKey = key;
     if (mode === "transcode") body.videoBitrateKbps = Number(bitrate);
     if (initial && live && initial.worker && (key || url !== initial.url || mode !== initial.mode) &&
@@ -160,6 +161,12 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
             <input type="number" min={300} max={20000} step={100} value={bitrate} onChange={(e) => setBitrate(e.target.value)} aria-invalid={error?.field === "videoBitrateKbps"} />
           </label>
         )}
+        {audiencePlatform(url) && (
+          <label>Canal para contagem de público (opcional)
+            <input value={audience} onChange={(e) => setAudience(e.target.value)} placeholder={AUD_HINT[audiencePlatform(url)!]} aria-invalid={error?.field === "audienceChannel"} />
+            <small>Usado só para somar os espectadores no painel. Credenciais em Configurações &gt; Contagem de público.</small>
+          </label>
+        )}
         <label className="check">
           <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} /> Habilitado
         </label>
@@ -171,4 +178,15 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
       </form>
     </section>
   );
+}
+
+const AUD_HINT: Record<string, string> = { youtube: "ID do canal, começa com UC… (YouTube Studio > Personalização > URL do canal)", twitch: "login do canal (ex.: meucanal)", kick: "nome do canal na URL (kick.com/meucanal)" };
+function audiencePlatform(url: string): string | null {
+  try {
+    const h = new URL(url).hostname;
+    if (h.endsWith("youtube.com")) return "youtube";
+    if (h.endsWith("twitch.tv") || (h.startsWith("ingest") && h.endsWith("contribute.live-video.net"))) return "twitch";
+    if (h === "fa723fc1b171.global-contribute.live-video.net") return "kick";
+  } catch { /* URL incompleta */ }
+  return null;
 }

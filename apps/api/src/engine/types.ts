@@ -11,6 +11,8 @@ export interface StoredDestination {
   enabled: boolean;
   mode: Mode;
   videoBitrateKbps?: number;
+  /** Canal na plataforma para a contagem de público (YouTube: ID UC...; Twitch: login; Kick: slug). */
+  audienceChannel?: string;
   createdAt: string;
   updatedAt: string;
 }
