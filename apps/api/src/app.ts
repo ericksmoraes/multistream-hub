@@ -3,6 +3,8 @@ import type { AdminSessions } from "./db/admin-sessions.js";
 import { SESSION_TTL_HOURS } from "./db/admin-sessions.js";
 import type { HistoryReader } from "./db/history.js";
 import type { HealthMonitor } from "./engine/health.js";
+import type { LiveTestRunner, TestSpecInput } from "./engine/livetest.js";
+import { PLATFORMS } from "./engine/platforms.js";
 import { safeEqual } from "./engine/crypto.js";
 import type { AuthRequest, Engine } from "./engine/engine.js";
 import { ConflictError, DuplicateError } from "./engine/types.js";
@@ -21,6 +23,7 @@ export interface AppDeps {
   history: HistoryReader;
   sseIntervalMs?: number;
   health?: HealthMonitor;
+  tests?: LiveTestRunner;
 }
 
 class HttpError extends Error {
@@ -178,6 +181,23 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
         ...(dest ? { destinationId: dest } : {}),
         ...(sess !== null ? { sessionId: Number(sess) } : {}),
       }));
+    }
+    if (method === "GET" && path === "/engine/platforms") return send(res, 200, PLATFORMS);
+    if (seg[1] === "tests") {
+      const t = deps.tests;
+      if (!t) throw new HttpError(404, "not_found");
+      if (method === "POST" && seg.length === 2) return send(res, 201, await t.start((await readJson(req)) as TestSpecInput));
+      if (method === "GET" && seg.length === 2) return send(res, 200, await t.list(limitParam(url, 20, 100)));
+      if (method === "GET" && seg[2] === "current" && seg.length === 3) return send(res, 200, { current: t.status(), last: t.last });
+      if (method === "POST" && seg[2] === "current" && seg[3] === "cancel") {
+        const r = await t.cancel();
+        return r ? send(res, 200, r) : send(res, 409, { error: "no_test", message: "nenhum teste em andamento" });
+      }
+      if (method === "GET" && seg[2] && /^\d{1,18}$/.test(seg[2]) && seg.length === 3) {
+        const r = await t.get(Number(seg[2]));
+        return r ? send(res, 200, r) : send(res, 404, { error: "not_found" });
+      }
+      throw new HttpError(404, "not_found");
     }
     if (method === "POST" && path === "/engine/check") {
       if (!deps.health) throw new HttpError(404, "not_found");

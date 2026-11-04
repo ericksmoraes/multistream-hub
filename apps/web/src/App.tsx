@@ -4,6 +4,7 @@ import { Dashboard } from "./views/Dashboard";
 import { Destinations } from "./views/Destinations";
 import { History } from "./views/History";
 import { Ingest } from "./views/Ingest";
+import { LiveTest } from "./views/LiveTest";
 import { Login } from "./views/Login";
 import { Tally } from "./views/Tally";
 import { useStatus } from "./useStatus";
@@ -13,6 +14,7 @@ const VIEWS = [
   { id: "painel", label: "Painel" },
   { id: "destinos", label: "Destinos" },
   { id: "obs", label: "Key do OBS" },
+  { id: "teste", label: "Teste" },
   { id: "historico", label: "Histórico" },
 ] as const;
 type ViewId = (typeof VIEWS)[number]["id"];
@@ -64,6 +66,7 @@ function Shell({ onLogout }: { onLogout: () => void }) {
             {view === "painel" && <Dashboard status={status} />}
             {view === "destinos" && <Destinations status={status} />}
             {view === "obs" && <Ingest status={status} />}
+            {view === "teste" && <LiveTest status={status} />}
             {view === "historico" && <History />}
           </>
         )}

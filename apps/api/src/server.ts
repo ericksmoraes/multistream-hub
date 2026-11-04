@@ -10,6 +10,8 @@ import { Engine } from "./engine/engine.js";
 import { mediamtxProbe } from "./engine/mediamtx.js";
 import { HealthMonitor, MemoryHealthRepo, type HealthRepo } from "./engine/health.js";
 import { PgHealthRepo } from "./db/health-repo.js";
+import { PgLiveTestRepo } from "./db/livetest-repo.js";
+import { LiveTestRunner, MemoryLiveTestRepo, type LiveTestRepo } from "./engine/livetest.js";
 import { EngineStore } from "./engine/store.js";
 import type { HistorySink, Store } from "./engine/types.js";
 import { log } from "./log.js";
@@ -35,6 +37,7 @@ async function main(): Promise<void> {
   let history: HistorySink & HistoryReader;
   let sessions: AdminSessions;
   let healthRepo: HealthRepo;
+  let testRepo: LiveTestRepo;
   const pool = cfg.databaseUrl ? createPool(cfg.databaseUrl) : null;
 
   if (pool) {
@@ -48,12 +51,16 @@ async function main(): Promise<void> {
     const hr = new PgHealthRepo(pool);
     await hr.prune();
     healthRepo = hr;
+    const tr = new PgLiveTestRepo(pool);
+    await tr.startup();
+    testRepo = tr;
     log("info", "storage", { backend: "postgresql" });
   } else {
     store = new EngineStore(cfg.dataDir, box);
     history = new MemoryHistory();
     sessions = new MemoryAdminSessions();
     healthRepo = new MemoryHealthRepo();
+    testRepo = new MemoryLiveTestRepo();
     log("warn", "storage", { backend: "arquivo (DATABASE_URL não definido: só para desenvolvimento)" });
   }
 
@@ -80,7 +87,13 @@ async function main(): Promise<void> {
   engine.attachHealth(health);
   await health.start();
 
-  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, history, health });
+  const tests = new LiveTestRunner({
+    engine, store, repo: testRepo, history, ffmpegPath: cfg.ffmpegPath,
+    probe: (path) => mediamtxProbe(cfg.mediamtxApiUrl, path)(), rtmpBase: cfg.mediamtxRtmpUrl, ingestPath: cfg.ingestPath,
+  });
+  engine.attachTestStatus(() => tests.status());
+
+  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, history, health, tests });
   const auth = buildAuthServer(engine);
   api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
   auth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
@@ -94,6 +107,7 @@ async function main(): Promise<void> {
       log("info", "shutting down", { signal: sig });
       void (async () => {
         health.stop();
+        await tests.cancel("serviço encerrado");
         await engine.stop();
         api.closeAllConnections();
         api.close();

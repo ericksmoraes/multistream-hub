@@ -31,7 +31,11 @@ webrtc: false
 srt: false
 moq: false
 
-# --- Um único path aceito: "live". Qualquer outro nome é recusado.
+# --- Paths aceitos. Qualquer outro nome é recusado.
+#   live: o OBS publica aqui (com a key do OBS).
+#   test: fonte sintética do Live Test (Etapa 5), só a partir do próprio servidor, com credencial por teste.
 paths:
   live:
+    source: publisher
+  test:
     source: publisher

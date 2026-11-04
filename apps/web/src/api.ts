@@ -9,6 +9,7 @@ export interface Worker {
   nextRetryInMs: number | null;
   fps: number | null;
   bitrateKbps: number | null;
+  speed: number | null;
   lastError: string | null;
 }
 export type Mode = "auto" | "copy" | "transcode";
@@ -44,6 +45,7 @@ export interface Destination {
   flaggedDuplicate: boolean;
   worker: Worker | null;
   health: Health | null;
+  platform: string | null;
 }
 export interface Status {
   armed: boolean;
@@ -51,6 +53,44 @@ export interface Status {
   source: { ready: boolean; reachable: boolean; tracks: string[]; readyTime: string | null; disarmInSeconds: number | null };
   ingest: { configured: boolean; user: string; path: string; rotatedAt: string | null; server?: string };
   destinations: Destination[];
+  test: TestStatus | null;
+}
+export type TestOutput = "internal" | "twitch_bandwidth" | "real";
+export type Verdict = "aprovado" | "alertas" | "reprovado";
+export interface TestStatus {
+  id: number;
+  phase: "starting" | "running" | "finishing";
+  source: "synthetic" | "obs";
+  profile: string | null;
+  startedAt: string;
+  endsAt: string | null;
+  targets: Array<{ destinationId: string; name: string; output: TestOutput; worker: Worker | null }>;
+}
+type Stats = { min: number | null; avg: number | null; max: number | null };
+export interface TestReport {
+  id: number;
+  startedAt: string;
+  endedAt: string;
+  status: "completed" | "cancelled" | "failed";
+  endReason: string;
+  source: "synthetic" | "obs";
+  profile: string | null;
+  durationSeconds: number;
+  verdict: Verdict;
+  targets: Array<{
+    destinationId: string; name: string; host: string; output: TestOutput; mode: "copy" | "transcode" | null;
+    verdict: Verdict; reasons: string[]; connected: boolean; firstFrameMs: number | null; expectedKbps: number | null;
+    bitrateKbps: Stats; fps: Stats; speed: Stats & { belowRealtimePct: number };
+    dropFrames: number; dupFrames: number; restarts: number; cpuPct: { avg: number | null; max: number | null };
+  }>;
+}
+export interface Platform {
+  id: string;
+  name: string;
+  servers: Array<{ label: string; url: string }>;
+  where: string;
+  notes?: string;
+  bandwidthTest?: boolean;
 }
 export interface LiveSession {
   id: number;
@@ -92,16 +132,6 @@ export async function api<T>(method: string, path: string, body?: unknown): Prom
   }
   return data as T;
 }
-
-export const PRESETS: Array<{ label: string; url: string }> = [
-  { label: "YouTube", url: "rtmp://a.rtmp.youtube.com/live2" },
-  { label: "YouTube (RTMPS)", url: "rtmps://a.rtmps.youtube.com:443/live2" },
-  { label: "Twitch", url: "rtmp://live.twitch.tv/app" },
-  { label: "Facebook", url: "rtmps://live-api-s.facebook.com:443/rtmp" },
-  { label: "Kick", url: "" },
-  { label: "TikTok", url: "" },
-  { label: "Outro", url: "" },
-];
 
 export function duration(s: number): string {
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;

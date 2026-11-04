@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { api, ApiError, host, PRESETS, type Destination, type Mode, type Status } from "../api";
+import { useEffect, useState, type FormEvent } from "react";
+import { api, ApiError, host, type Destination, type Mode, type Platform, type Status } from "../api";
 import { HealthBadge, HealthDetail } from "./Health";
 
 export function Destinations({ status }: { status: Status }) {
@@ -75,12 +75,16 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState<{ msg: string; field?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [platforms, setPlatforms] = useState<Platform[]>([]);
+  const [platform, setPlatform] = useState<Platform | null>(null);
+  useEffect(() => { api<Platform[]>("GET", "/engine/platforms").then(setPlatforms).catch(() => undefined); }, []);
 
-  function preset(label: string) {
-    const p = PRESETS.find((x) => x.label === label);
+  function choose(id: string) {
+    const p = platforms.find((x) => x.id === id) ?? null;
+    setPlatform(p);
     if (!p) return;
-    if (!name) setName(p.label.replace(/ \(RTMPS\)$/, ""));
-    setUrl(p.url);
+    if (!name || platforms.some((x) => x.name === name)) setName(p.name);
+    setUrl(p.servers[0]?.url ?? "");
   }
 
   async function submit(e: FormEvent) {
@@ -110,18 +114,32 @@ function DestinationForm({ initial, live, onDone }: { initial: Destination | nul
       <form className="form" onSubmit={(e) => void submit(e)}>
         {!initial && (
           <label>Plataforma
-            <select defaultValue="" onChange={(e) => preset(e.target.value)}>
+            <select defaultValue="" onChange={(e) => choose(e.target.value)}>
               <option value="" disabled>Escolha para preencher o servidor</option>
-              {PRESETS.map((p) => <option key={p.label}>{p.label}</option>)}
+              {platforms.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              <option value="outro">Outro servidor RTMP/RTMPS</option>
             </select>
           </label>
+        )}
+        {platform && platform.servers.length > 1 && (
+          <label>Servidor da plataforma
+            <select value={url} onChange={(e) => setUrl(e.target.value)}>
+              {platform.servers.map((x) => <option key={x.url} value={x.url}>{x.label}</option>)}
+            </select>
+          </label>
+        )}
+        {platform && (
+          <p className="platform-help">
+            <strong>Onde achar {platform.servers.length ? "a key" : "o servidor e a key"}:</strong> {platform.where}.
+            {platform.notes ? <> {platform.notes}</> : null}
+          </p>
         )}
         <label>Nome
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={64} required aria-invalid={error?.field === "name"} />
         </label>
         <label>Servidor (URL RTMP ou RTMPS)
           <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="rtmp://… ou rtmps://…" required aria-invalid={error?.field === "url"} />
-          <small>Para Kick e TikTok, copie o servidor mostrado no painel de transmissão da plataforma.</small>
+          <small>Se a plataforma mostra só o endereço (como o Kick), cole assim mesmo: o caminho que falta é completado.</small>
         </label>
         <label>Stream key
           <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} required={!initial}

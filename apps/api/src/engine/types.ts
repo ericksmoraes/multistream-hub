@@ -51,7 +51,7 @@ export type EngineEventType =
   | "live_started" | "live_ended"
   | "dest_started" | "dest_running" | "dest_exited"
   | "dest_created" | "dest_updated" | "dest_removed" | "ingest_rotated"
-  | "link_status";
+  | "link_status" | "test_started" | "test_finished";
 
 export interface EngineEvent {
   type: EngineEventType;

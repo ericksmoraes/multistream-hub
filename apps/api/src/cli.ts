@@ -15,6 +15,11 @@ const HELP = `Uso: msh <comando>
   status                         estado da fonte, do motor e de cada destino
   arm | disarm                   arma/desarma a transmissão para os destinos
   check [ID]                     Link Health Check (DNS, TCP, TLS, RTMP) de um destino ou de todos
+  test --dest ID[:saida] [--dest ...] [--fonte sintetica|obs] [--perfil 720p30|1080p30|1080p60] [--duracao S]
+                                 Live Test. Saídas: interno (padrão, nada sai do servidor), twitch (teste de
+                                 banda, só Twitch) ou real (publica de verdade: pede para digitar o nome)
+  test cancelar | test ultimo | test lista
+  plataformas                    servidores das principais plataformas e onde achar a key
   ingest rotate                  gera uma NOVA key para o OBS (a antiga deixa de valer)
   dest list                      lista destinos (sem as keys)
   dest add --name N --url URL [--mode auto|copy|transcode] [--bitrate KBPS] [--disabled]
@@ -129,6 +134,17 @@ async function main(argv: string[]): Promise<void> {
   if (!cfg.adminToken) throw new Error("ADMIN_API_TOKEN não definido (rode como root: sudo msh ...)");
 
   if (cmd === "status") return printStatus((await call("GET", "/engine/status")) as Status);
+  if (cmd === "plataformas") {
+    type P = { name: string; servers: Array<{ label: string; url: string }>; where: string; notes?: string };
+    for (const p of (await call("GET", "/engine/platforms")) as P[]) {
+      console.log(`${p.name}`);
+      if (p.servers.length) for (const x of p.servers) console.log(`  ${x.label.padEnd(30)} ${x.url}`);
+      else console.log("  servidor: cada conta/live tem o seu (copie da plataforma)");
+      console.log(`  onde: ${p.where}${p.notes ? `\n  obs.: ${p.notes}` : ""}`);
+    }
+    return;
+  }
+  if (cmd === "test") return runTest(sub, rest);
   if (cmd === "check") {
     const target = sub;
     const show = (name: string, h: Health) => {
@@ -232,6 +248,88 @@ async function main(argv: string[]): Promise<void> {
   }
   console.error(HELP);
   process.exitCode = 2;
+}
+
+type Report = {
+  id: number; status: string; endReason: string; verdict: string; durationSeconds: number; source: string; profile: string | null;
+  targets: Array<{
+    name: string; output: string; mode: string | null; verdict: string; reasons: string[]; firstFrameMs: number | null;
+    bitrateKbps: { min: number | null; avg: number | null; max: number | null }; fps: { avg: number | null };
+    speed: { avg: number | null }; dropFrames: number; cpuPct: { avg: number | null; max: number | null };
+  }>;
+};
+const VERDICT: Record<string, string> = { aprovado: "APROVADO", alertas: "COM ALERTAS", reprovado: "REPROVADO" };
+const OUTPUT: Record<string, string> = { internal: "interno", twitch_bandwidth: "teste de banda", real: "PUBLICAÇÃO REAL" };
+
+function printReport(r: Report): void {
+  console.log(`\nTeste #${r.id}: ${VERDICT[r.verdict] ?? r.verdict} (${r.status === "completed" ? "concluído" : r.status === "cancelled" ? "cancelado" : "falhou"}: ${r.endReason})`);
+  for (const t of r.targets) {
+    const n = (x: number | null, u = "") => (x === null ? "–" : `${Math.round(x)}${u}`);
+    console.log(`  ${t.name.padEnd(16)} ${(VERDICT[t.verdict] ?? t.verdict).padEnd(12)} ${OUTPUT[t.output]}${t.mode ? `, ${t.mode === "copy" ? "sem recodificar" : "recodificando"}` : ""}`);
+    console.log(`      conexão ${t.firstFrameMs === null ? "–" : `${(t.firstFrameMs / 1000).toFixed(1)} s`} | bitrate ${n(t.bitrateKbps.min)}/${n(t.bitrateKbps.avg)}/${n(t.bitrateKbps.max)} kbps (mín/méd/máx) | fps ${n(t.fps.avg)} | velocidade ${t.speed.avg ?? "–"}x | CPU ${n(t.cpuPct.avg, "%")} | descartados ${t.dropFrames}`);
+    for (const reason of t.reasons) console.log(`      - ${reason}`);
+  }
+}
+
+async function ask(q: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  return new Promise((resolve) => rl.question(q, (a) => { rl.close(); resolve(a.trim()); }));
+}
+
+async function runTest(sub: string | undefined, rest: string[]): Promise<void> {
+  if (sub === "cancelar") return void printReport((await call("POST", "/engine/tests/current/cancel")) as Report);
+  if (sub === "ultimo") {
+    const r = (await call("GET", "/engine/tests/current")) as { last: Report | null };
+    return r.last ? printReport(r.last) : void console.log("Nenhum teste desde que o serviço iniciou. Veja: msh test lista");
+  }
+  if (sub === "lista") {
+    for (const r of (await call("GET", "/engine/tests?limit=15")) as Array<Report & { startedAt: string }>)
+      console.log(`#${String(r.id).padEnd(4)} ${new Date(r.startedAt).toLocaleString("pt-BR")}  ${(VERDICT[r.verdict] ?? r.verdict).padEnd(12)} ${r.targets.map((t) => t.name).join(", ")}`);
+    return;
+  }
+  const args = sub ? [sub, ...rest] : rest;
+  const dests = (await call("GET", "/engine/destinations")) as Dest[];
+  const targets: Array<{ destinationId: string; output: string; confirm?: string }> = [];
+  let source = "synthetic", profile = "720p30", duration = 60;
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i], v = args[i + 1];
+    if (a === "--dest" && v) {
+      const [id, out = "interno"] = v.split(":");
+      const d = dests.find((x) => x.id === id || x.name.toLowerCase() === id!.toLowerCase());
+      if (!d) throw new Error(`destino não encontrado: ${id}`);
+      const output = { interno: "internal", twitch: "twitch_bandwidth", real: "real" }[out];
+      if (!output) throw new Error(`saída inválida: ${out} (use interno, twitch ou real)`);
+      const t: { destinationId: string; output: string; confirm?: string } = { destinationId: d.id, output };
+      if (output === "real") {
+        console.log(`ATENÇÃO: o teste vai PUBLICAR DE VERDADE em ${d.name} (${d.url}). Quem segue o canal pode ver.`);
+        if (!process.stdin.isTTY) throw new Error("publicação real exige confirmação interativa");
+        t.confirm = await ask(`Para confirmar, digite o nome do destino (${d.name}): `);
+      }
+      targets.push(t);
+      i++;
+    } else if (a === "--fonte" && v) { source = v === "obs" ? "obs" : v === "sintetica" ? "synthetic" : v; i++; }
+    else if (a === "--perfil" && v) { profile = v; i++; }
+    else if (a === "--duracao" && v) { duration = Number(v); i++; }
+  }
+  if (!targets.length) throw new Error("informe ao menos um --dest ID[:interno|twitch|real]");
+  const st = (await call("POST", "/engine/tests", { source, profile, durationSeconds: duration, targets })) as { id: number };
+  console.log(`Teste #${st.id} iniciado (${source === "synthetic" ? `fonte sintética ${profile}` : "fonte OBS"}, ${duration}s). Ctrl+C cancela.`);
+  let cancelled = false;
+  process.once("SIGINT", () => { cancelled = true; void call("POST", "/engine/tests/current/cancel").catch(() => undefined); });
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const cur = (await call("GET", "/engine/tests/current")) as {
+      current: null | { phase: string; endsAt: string | null; targets: Array<{ name: string; worker: { state: string; bitrateKbps: number | null } | null }> };
+      last: Report | null;
+    };
+    if (!cur.current) {
+      if (cur.last) printReport(cur.last);
+      if (cancelled) process.exitCode = 130;
+      return;
+    }
+    const left = cur.current.endsAt ? Math.max(0, Math.round((Date.parse(cur.current.endsAt) - Date.now()) / 1000)) : null;
+    console.log(`  ${cur.current.phase === "starting" ? "preparando a fonte..." : `faltam ${left}s`}  ${cur.current.targets.map((t) => `${t.name}: ${t.worker?.state ?? "-"}${t.worker?.bitrateKbps ? ` ${t.worker.bitrateKbps} kbps` : ""}`).join(" | ")}`);
+  }
 }
 
 main(process.argv.slice(2)).catch((e: unknown) => {

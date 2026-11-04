@@ -167,3 +167,44 @@ HealthMonitor (na API) ── a cada 15 s procura destinos vencidos (intervalo 5
 | 7 | Painel com selo, etapas, botão de verificar e gráfico; CLI `msh check` | painel testado no navegador; `app.test` (rotas) |
 | 8 | Aviso com confirmação ao armar com destino unreachable | painel (`confirm`) e `msh arm` (pergunta ou `--yes`) |
 | 9 | Testes com DNS inexistente, recusa, timeout, certificado expirando/de outro nome/autoassinado e servidor não-RTMP | `linkcheck.test` |
+
+## Etapa 5 — Live Test e catálogo de plataformas
+
+```
+Fonte                                    Saída de cada destino testado (um FFmpeg por destino)
+ ├─ OBS (path "live")                     ├─ interno: -f null (processa e descarta; nada sai do servidor)
+ └─ sintética: FFmpeg lavfi testsrc2      ├─ twitch_bandwidth: key + "?bandwidthtest=true" (não fica público)
+    + tom + "TESTE MultiStream Hub"       └─ real: publica de verdade (exige "confirm" = nome do destino)
+    + relógio, no path "test" do MediaMTX            │ amostra a cada 1 s: bitrate (pelo total enviado), fps,
+    (só loopback, credencial por teste)               │ velocidade, quadros descartados, CPU (/proc/<pid>/stat)
+                                                      ▼
+                       relatório por destino ─▶ live_tests (PostgreSQL, 180 dias) ─▶ histórico ─▶ painel/CLI
+```
+
+- **Isolamento**: o teste não inicia com o motor armado; armar encerra o teste; só um teste por vez; duração de
+  10 s a 10 min, com parada automática. A fonte sintética usa o path `test`, então o `live` do OBS fica livre.
+- **Proteção**: `live.lock` enquanto houver saída externa (real ou teste de banda), então o deploy é bloqueado.
+  Keys mascaradas em logs e relatórios.
+- **Veredito** (as 3 primeiras amostras são aquecimento e não contam):
+  - *Reprovado*: não conectou; caiu depois de conectar; ou velocidade abaixo de 0,98x em mais de 50% das amostras.
+  - *Com alertas*: abaixo de 0,98x em mais de 10%; bitrate médio abaixo de 90% do esperado (saída externa; perfil +
+    áudio na sintética sem recodificar, ou bitrate do destino + 160 kbps recodificando); bitrate mínimo abaixo de
+    50% da média; quadros descartados; CPU acima de 85% por núcleo; mais de 10 s para conectar.
+  - *Aprovado*: nenhum dos anteriores. O resultado geral é o pior dos destinos.
+- **Plataformas** (`engine/platforms.ts`, `GET /engine/platforms`): servidores de YouTube, Twitch, Kick e Facebook;
+  orientação para TikTok, Instagram, X, LinkedIn e Rumble (servidor por conta ou por live). Detecção pelo host,
+  `/app` completado automaticamente no Kick e na Twitch quando a URL vem sem caminho.
+
+## Critérios de aceite — Etapa 5
+
+| # | Critério | Como verificar |
+|---|---|---|
+| 1 | Fonte sintética e OBS; a sintética não ocupa o path `live` | `e2e.test` (fonte do OBS continua offline durante o teste); `livetest.test` (OBS exigido) |
+| 2 | Saída interna nunca envia nada para fora | `e2e.test` (path do d1 não aparece na plataforma) |
+| 3 | Publicação real só com confirmação do nome; API recusa sem ela | `livetest.test`; `e2e.test` (400 com `field: confirm`); painel e CLI pedem o nome |
+| 4 | Teste de banda aplicado a destinos da Twitch | `platforms.test` (key), `livetest.test` (só Twitch); padrão do painel para Twitch |
+| 5 | Não inicia armado; armar encerra; para sozinho no fim (máx. 10 min) | `livetest.test`, `e2e.test` (passo 5d) |
+| 6 | `live.lock` durante saída externa; deploy bloqueado | `e2e.test` (lock presente e removido no fim) |
+| 7 | Relatório com métricas e veredito, salvo no PostgreSQL | `livetest.test` (regras), `e2e.test` com banco |
+| 8 | Painel com aba Teste, progresso e relatório; CLI `msh test` | painel testado no navegador |
+| 9 | Sintético ponta a ponta, destino caindo, cancelamento, recusa sem confirmação, nenhuma key em logs/relatórios | `e2e.test` |

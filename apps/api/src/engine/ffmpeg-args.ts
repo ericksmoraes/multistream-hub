@@ -22,6 +22,8 @@ export interface ArgsInput {
   mode: EffectiveMode;
   videoBitrateKbps?: number;
   hasAudio: boolean;
+  /** Live Test com saída interna: processa e descarta, nada sai do servidor. */
+  discard?: boolean;
 }
 
 /** Argumentos do FFmpeg de UM destino. O processo lê do MediaMTX local e publica em um único destino. */
@@ -46,7 +48,8 @@ export function buildFfmpegArgs(a: ArgsInput): string[] {
     );
     if (a.hasAudio) args.push("-c:a", "aac", "-b:a", "160k", "-ar", "48000");
   }
-  args.push("-flvflags", "no_duration_filesize", "-rw_timeout", "15000000", "-f", "flv", a.targetUrl);
+  if (a.discard) args.push("-f", "null", "-");
+  else args.push("-flvflags", "no_duration_filesize", "-rw_timeout", "15000000", "-f", "flv", a.targetUrl);
   return args;
 }
 

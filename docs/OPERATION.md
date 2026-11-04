@@ -16,6 +16,22 @@ Entre com o token de acesso (`sudo grep ADMIN_API_TOKEN /etc/multistream-hub/api
 - **Saúde do link** (aba Destinos, botão Saúde): resultado por etapa (DNS, TCP, TLS, RTMP), motivo de alerta ou
   falha, latência das últimas 24 h e o botão "Verificar agora". "Verificar todos os links" testa todos de uma vez.
 
+### Live Test (aba Teste)
+
+Valida tudo antes de uma live, com relatório no fim (guardado na própria aba):
+
+1. Escolha a **fonte**: *sintética* (barras, relógio e o aviso "TESTE", geradas no servidor, nos perfis 720p30,
+   1080p30 ou 1080p60) ou o *OBS* (precisa estar transmitindo).
+2. Marque os **destinos** e a saída de cada um:
+   - *Interno*: o servidor processa como numa live e descarta. Nada sai do servidor. Mede fonte e CPU.
+   - *Teste de banda da Twitch* (sugerido para a Twitch): envia de verdade, sem a live ficar pública.
+   - *Publicar de verdade*: aparece na plataforma. Para liberar, digite o nome do destino. Use live privada/não listada.
+3. Defina a **duração** (10 s a 10 min) e inicie. A faixa do topo fica azul durante o teste.
+
+Resultado por destino: **Aprovado**, **Com alertas** (ex.: bitrate abaixo do esperado, quadros descartados,
+CPU alta, conexão lenta) ou **Reprovado** (não conectou, caiu ou não acompanhou o tempo real), com o motivo.
+O teste não roda com o motor armado, e armar durante um teste o encerra.
+
 ### Saúde do link
 
 Cada destino é verificado a cada 5 minutos, sem publicar nada e sem enviar a stream key:
@@ -70,7 +86,10 @@ Opções: `--mode auto` (padrão: passthrough quando a fonte é H.264+AAC, senã
 `transcode`; `--bitrate` (kbps de vídeo, só no transcode, padrão 6000); `--disabled` (cria desabilitado).
 
 Outros comandos: `msh dest list`, `msh dest key ID` (troca a key), `msh dest set ID --url ...`,
-`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`, `msh check [ID]`
+`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`, `msh plataformas`
+(servidores e onde achar a key), `msh test --dest ID[:interno|twitch|real] [--fonte sintetica|obs]
+[--perfil 720p30|1080p30|1080p60] [--duracao 60]` (Live Test; `msh test ultimo`, `msh test lista`,
+`msh test cancelar`), `msh check [ID]`
 (saúde do link por etapa; sem ID verifica todos). `msh arm` avisa se algum destino está com o link fora
 (`msh arm --yes` arma sem perguntar).
 
@@ -117,5 +136,7 @@ As mesmas operações existem em HTTP, em `/api/engine/*` (via Nginx, só IPs do
 `Authorization: Bearer <ADMIN_API_TOKEN>`: `GET status`, `GET stream` (SSE), `POST arm|disarm`, `POST ingest/rotate`,
 `GET|POST destinations`, `GET|PATCH|DELETE destinations/:id`, `POST destinations/:id/restart`,
 `GET history/sessions`, `GET history/events?destination=&session=&limit=`, `POST check`,
-`POST destinations/:id/check`, `GET destinations/:id/checks?hours=24`. Destino duplicado responde 409.
+`POST destinations/:id/check`, `GET destinations/:id/checks?hours=24`, `GET platforms`,
+`POST tests` (`{source, profile, durationSeconds, targets:[{destinationId, output, confirm?}]}`), `GET tests`,
+`GET tests/current`, `POST tests/current/cancel`, `GET tests/:id`. Destino duplicado responde 409.
 Nenhuma resposta contém stream keys de destino. O token é provisório até a autenticação da Etapa 6.

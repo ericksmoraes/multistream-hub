@@ -1,13 +1,14 @@
 import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { log } from "../log.js";
-import { generateIngestKey, hashKey, verifyKey } from "./crypto.js";
+import { generateIngestKey, hashKey, safeEqual, verifyKey } from "./crypto.js";
 import { buildFfmpegArgs, effectiveMode, targetUrl, type EffectiveMode } from "./ffmpeg-args.js";
 import type { SourceProbe, SourceState } from "./mediamtx.js";
 import { ConflictError, nullHistory, type HistorySink, type Store, type StoredDestination } from "./types.js";
 import { MAX_DESTINATIONS, ValidationError, type ValidDestination } from "./validate.js";
 import { DestinationWorker, type WorkerSnapshot } from "./worker.js";
 import type { DestinationHealth, HealthMonitor } from "./health.js";
+import { detectPlatform } from "./platforms.js";
 
 export interface EngineOptions {
   store: Store;
@@ -39,6 +40,8 @@ export interface PublicDestination {
   updatedAt: string;
   worker: WorkerSnapshot | null;
   health: DestinationHealth | null;
+  /** Plataforma detectada pelo servidor (youtube, twitch, kick...). */
+  platform: string | null;
 }
 
 export interface AuthRequest {
@@ -50,6 +53,7 @@ export interface AuthRequest {
   protocol?: string;
 }
 
+export const TEST_PATH = "test";
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 /**
@@ -64,6 +68,11 @@ export class Engine {
   private timer: NodeJS.Timeout | null = null;
   private ticking: Promise<void> | null = null;
   private lockHeld = false;
+  private liveLockWanted = false;
+  private testLockWanted = false;
+  private testStopper: ((reason: string) => Promise<void>) | null = null;
+  private testPublishToken: string | null = null;
+  private testStatus: (() => unknown) | null = null;
   private stopped = false;
   private liveOpen = false;
   private readonly history: HistorySink;
@@ -170,7 +179,8 @@ export class Engine {
       w.start();
     }
     const on = live && wanted.size > 0;
-    this.setLock(on);
+    this.liveLockWanted = on;
+    this.applyLock();
     if (on && !this.liveOpen) {
       this.liveOpen = true;
       this.history.liveStarted([...wanted].map((id) => ({ id, name: this.o.store.get(id)?.name ?? id })));
@@ -199,8 +209,34 @@ export class Engine {
     return { args, secrets: [key], mode };
   }
 
-  // ---------- live.lock: impede deploy durante live (ver msh-activate)
-  private setLock(on: boolean): void {
+  /** Live Test publicando para fora também protege contra deploy. */
+  setTestLock(on: boolean): void {
+    this.testLockWanted = on;
+    this.applyLock();
+  }
+
+  /** O Live Test registra como ser encerrado quando alguém arma o motor. */
+  onArmStopTest(fn: ((reason: string) => Promise<void>) | null): void {
+    this.testStopper = fn;
+  }
+
+  /** Andamento do Live Test, incluído no status (SSE). */
+  attachTestStatus(fn: (() => unknown) | null): void {
+    this.testStatus = fn;
+  }
+
+  /** Credencial de uso único para a fonte sintética publicar no path "test". */
+  setTestPublishToken(token: string | null): void {
+    this.testPublishToken = token;
+  }
+
+  get isArmed(): boolean {
+    return this.armed;
+  }
+
+  // ---------- live.lock: impede deploy durante live ou teste com envio externo (ver msh-activate)
+  private applyLock(): void {
+    const on = this.liveLockWanted || this.testLockWanted;
     if (on === this.lockHeld) return;
     if (on) {
       try {
@@ -228,6 +264,7 @@ export class Engine {
 
   // ---------- comandos
   async arm(): Promise<void> {
+    if (this.testStopper) await this.testStopper("motor armado");
     this.armed = true;
     this.sourceLostAt = null;
     log("info", "engine armed");
@@ -248,7 +285,7 @@ export class Engine {
     const ingest = this.o.store.getIngest();
     return {
       armed: this.armed,
-      live: this.lockHeld,
+      live: this.liveLockWanted,
       source: {
         ...this.source,
         disarmInSeconds:
@@ -261,6 +298,7 @@ export class Engine {
         ...(this.o.publicRtmpUrl ? { server: this.o.publicRtmpUrl } : {}),
       },
       destinations: this.listDestinations(),
+      test: this.testStatus?.() ?? null,
     };
   }
 
@@ -282,6 +320,7 @@ export class Engine {
       updatedAt: d.updatedAt,
       worker: this.workers.get(d.id)?.snapshot() ?? null,
       health: this.health?.effective(d.id) ?? null,
+      platform: detectPlatform(d.url)?.id ?? null,
     };
   }
 
@@ -346,13 +385,15 @@ export class Engine {
     const local = LOOPBACK.has(r.ip ?? "");
     switch (r.action) {
       case "publish": {
+        if (r.path === TEST_PATH)
+          return local && r.user === "msh-test" && !!this.testPublishToken && typeof r.password === "string" && safeEqual(r.password, this.testPublishToken);
         if (r.path !== this.o.ingestPath || r.protocol !== "rtmp") return false;
         const ingest = this.o.store.getIngest();
         if (!ingest || r.user !== ingest.user || typeof r.password !== "string" || r.password.length > 128) return false;
         return verifyKey(r.password, ingest.keyHash);
       }
       case "read":
-        return local && r.path === this.o.ingestPath; // só o próprio motor lê, via loopback
+        return local && (r.path === this.o.ingestPath || r.path === TEST_PATH); // só o próprio motor lê, via loopback
       case "api":
         return local;
       default:

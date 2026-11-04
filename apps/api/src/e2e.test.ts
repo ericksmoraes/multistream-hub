@@ -116,6 +116,43 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     const platPaths = (await (await fetch(`http://127.0.0.1:${P.platApi}/v3/paths/list`)).json()) as { items: unknown[] };
     assert.equal(platPaths.items.length, 0, "a verificação não criou nenhuma publicação na plataforma");
 
+    // 5c) Live Test com fonte sintética: d1 interno, d2 real (confirmado), d3 real inalcançável
+    type Rep = { status: string; verdict: string; targets: Array<{ name: string; verdict: string; reasons: string[]; connected: boolean; output: string }> };
+    const ids = Object.fromEntries((await status()).destinations.map((d) => [d.name, d.id]));
+    const noConfirm = await j("POST", "/engine/tests", { durationSeconds: 12, targets: [{ destinationId: ids.d2, output: "real" }] });
+    assert.equal(noConfirm.status, 400, "publicação real sem confirmação é recusada");
+    assert.equal(noConfirm.data.field, "confirm");
+    const started = await j("POST", "/engine/tests", {
+      source: "synthetic", profile: "720p30", durationSeconds: 12,
+      targets: [{ destinationId: ids.d1, output: "internal" }, { destinationId: ids.d2, output: "real", confirm: "d2" }, { destinationId: ids.d3, output: "real", confirm: "d3" }],
+    });
+    assert.equal(started.status, 201, JSON.stringify(started.data));
+    assert.equal((await j("POST", "/engine/tests", { targets: [{ destinationId: ids.d1 }] })).status, 400, "um teste por vez");
+    await waitFor(() => platReady(`d2/${DEST_KEYS[1]}`), 25_000);
+    assert.ok(existsSync(lock), "live.lock durante teste com envio externo");
+    assert.equal(await platReady(`d1/${DEST_KEYS[0]}`), false, "saída interna não publica na plataforma");
+    assert.equal((await status()).source.ready, false, "a fonte sintética não ocupa o path do OBS");
+    await waitFor(async () => (await j("GET", "/engine/tests/current")).data.current === null, 30_000);
+    assert.ok(!existsSync(lock), "lock removido no fim do teste");
+    const rep = (await j("GET", "/engine/tests/current")).data.last as unknown as Rep;
+    if (process.env.E2E_REPORT) console.log(JSON.stringify(rep));
+    const v = Object.fromEntries(rep.targets.map((t) => [t.name, t]));
+    assert.equal(rep.status, "completed");
+    assert.ok(v.d1!.connected && v.d1!.verdict !== "reprovado", JSON.stringify(v.d1));
+    assert.ok(v.d2!.connected && v.d2!.verdict !== "reprovado", JSON.stringify(v.d2));
+    assert.equal(v.d3!.verdict, "reprovado");
+    assert.match(v.d3!.reasons[0]!, /não conectou/);
+    assert.equal(rep.verdict, "reprovado");
+    assert.equal(((await j("GET", "/engine/tests")).data as unknown as Rep[]).length, 1, "relatório guardado");
+
+    // 5d) Armar durante um teste encerra o teste
+    assert.equal((await j("POST", "/engine/tests", { durationSeconds: 60, targets: [{ destinationId: ids.d1 }] })).status, 201);
+    await j("POST", "/engine/arm");
+    const cur = (await j("GET", "/engine/tests/current")).data as { current: unknown; last: { status: string; endReason: string } };
+    assert.deepEqual([cur.current, cur.last.status, cur.last.endReason], [null, "cancelled", "motor armado"]);
+    assert.equal((await j("POST", "/engine/tests", { targets: [{ destinationId: ids.d1 }] })).status, 400, "não testa com o motor armado");
+    await j("POST", "/engine/disarm");
+
     // 6) Key certa, no formato do OBS (Servidor: rtmp://IP:1935 | Chave: live?user=obs&pass=KEY)
     const obs = publish(`rtmp://127.0.0.1:${P.hubRtmp}`, ["-rtmp_app", "", "-rtmp_playpath", `live?user=obs&pass=${ingestKey}`]);
     void obs;
@@ -161,7 +198,7 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     let stored = "";
     if (DB) {
       const p = createPool(DB);
-      for (const t of ["destinations", "ingest", "engine_events", "live_sessions"]) stored += JSON.stringify((await p.query(`SELECT * FROM ${t}`)).rows);
+      for (const t of ["destinations", "ingest", "engine_events", "live_sessions", "live_tests"]) stored += JSON.stringify((await p.query(`SELECT * FROM ${t}`)).rows);
       await p.end();
       assert.ok(stored.includes("live_started"), "eventos gravados no banco");
     } else stored = readFileSync(join(dir, "data/engine.json"), "utf8");
@@ -169,6 +206,7 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
       logs.filter((l) => l.startsWith("[api]")).join(""),
       JSON.stringify(await status()),
       JSON.stringify((await j("GET", "/engine/history/events?limit=500")).data),
+      JSON.stringify((await j("GET", "/engine/tests")).data),
       stored,
     ].join("\n");
     for (const k of [...DEST_KEYS, ingestKey]) assert.ok(!everything.includes(k), `segredo vazou: ${k.slice(0, 4)}…`);

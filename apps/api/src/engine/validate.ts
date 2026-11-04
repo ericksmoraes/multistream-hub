@@ -1,4 +1,5 @@
 /** Validação de entradas de destinos. Nunca inclui a stream key em mensagens de erro. */
+import { normalizePlatformUrl } from "./platforms.js";
 export type Mode = "auto" | "copy" | "transcode";
 export const MODES: readonly Mode[] = ["auto", "copy", "transcode"];
 export const MAX_DESTINATIONS = 20;
@@ -42,7 +43,7 @@ export function validateUrl(raw: string): string {
   if (!u.hostname) throw new ValidationError("url", "URL sem host");
   if (u.username || u.password) throw new ValidationError("url", "não coloque credenciais na URL; use o campo stream key");
   if (u.hash) throw new ValidationError("url", "URL não pode ter #fragmento");
-  return raw.replace(/\/+$/, "");
+  return normalizePlatformUrl(raw.replace(/\/+$/, ""));
 }
 
 export function validateStreamKey(raw: string): string {

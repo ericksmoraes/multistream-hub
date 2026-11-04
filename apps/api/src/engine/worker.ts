@@ -39,6 +39,11 @@ export interface WorkerSnapshot {
   fps: number | null;
   bitrateKbps: number | null;
   speed: number | null;
+  dropFrames: number;
+  dupFrames: number;
+  totalBytes: number | null;
+  /** Do início do processo atual até o primeiro dado enviado. */
+  firstFrameMs: number | null;
   lastError: string | null;
   recentLog: string[];
 }
@@ -58,7 +63,8 @@ export class DestinationWorker {
   private failures = 0;
   private mode: EffectiveMode | null = null;
   private secrets: string[] = [];
-  private metrics = { fps: null as number | null, bitrateKbps: null as number | null, speed: null as number | null };
+  private metrics = { fps: null as number | null, bitrateKbps: null as number | null, speed: null as number | null, drop: 0, dup: 0, bytes: null as number | null };
+  private firstFrameMs: number | null = null;
   private progressBlock: Record<string, string> = {};
   private lastError: string | null = null;
   private recent: string[] = [];
@@ -127,6 +133,10 @@ export class DestinationWorker {
       fps: this.metrics.fps,
       bitrateKbps: this.metrics.bitrateKbps,
       speed: this.metrics.speed,
+      dropFrames: this.metrics.drop,
+      dupFrames: this.metrics.dup,
+      totalBytes: this.metrics.bytes,
+      firstFrameMs: this.firstFrameMs,
       lastError: this.lastError,
       recentLog: [...this.recent],
     };
@@ -144,12 +154,13 @@ export class DestinationWorker {
   }
 
   private resetMetrics(): void {
-    this.metrics = { fps: null, bitrateKbps: null, speed: null };
+    this.metrics = { fps: null, bitrateKbps: null, speed: null, drop: 0, dup: 0, bytes: null };
     this.progressBlock = {};
   }
 
   private spawnNow(): void {
     this.clearTimer();
+    this.firstFrameMs = null;
     let spec: WorkerSpec;
     try {
       spec = this.o.getSpec();
@@ -193,9 +204,13 @@ export class DestinationWorker {
       fps: Number.isFinite(fps) ? fps : null,
       bitrateKbps: br ? Math.round(Number(br[1])) : null,
       speed: sp ? Number(sp[1]) : null,
+      drop: Number(b.drop_frames) || 0,
+      dup: Number(b.dup_frames) || 0,
+      bytes: Number.isFinite(Number(b.total_size)) ? Number(b.total_size) : null,
     };
     const outUs = Number(b.out_time_us ?? b.out_time_ms);
     if (this.state === "starting" && Number.isFinite(outUs) && outUs > 0) {
+      this.firstFrameMs = this.startedAt ? Date.now() - this.startedAt : null;
       this.setState("running");
       this.o.onEvent?.("dest_running", this.mode);
     }

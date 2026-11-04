@@ -81,4 +81,18 @@ CREATE TABLE link_checks (
 CREATE INDEX link_checks_dest_at_idx ON link_checks (destination_id, at DESC);
 `,
   },
+  {
+    id: "003_etapa5_live_tests",
+    sql: `
+CREATE TABLE live_tests (
+  id         bigserial PRIMARY KEY,
+  started_at timestamptz NOT NULL,
+  ended_at   timestamptz,
+  status     text CHECK (status IN ('completed','cancelled','failed')),
+  verdict    text CHECK (verdict IN ('aprovado','alertas','reprovado')),
+  report     jsonb
+);
+CREATE INDEX live_tests_started_idx ON live_tests (started_at DESC);
+`,
+  },
 ];

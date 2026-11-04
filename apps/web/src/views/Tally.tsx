@@ -9,12 +9,14 @@ export function Tally({ status, connected }: { status: Status | null; connected:
   const { armed, live, source } = status;
   const running = status.destinations.filter((d) => d.worker?.state === "running").length;
   const active = status.destinations.filter((d) => d.worker).length;
-  const mode = live ? "live" : armed ? "armed" : "off";
-  const title = live ? "No ar" : armed ? (source.ready ? "Armado" : "Armado, aguardando o OBS") : "Fora do ar";
+  const testing = status.test;
+  const mode = live ? "live" : armed ? "armed" : testing ? "test" : "off";
+  const title = live ? "No ar" : armed ? (source.ready ? "Armado" : "Armado, aguardando o OBS") : testing ? "Teste em andamento" : "Fora do ar";
   const since = source.readyTime ? Math.round((Date.now() - new Date(source.readyTime).getTime()) / 1000) : 0;
 
   async function toggle() {
     if (armed && live && !confirm(`Encerrar a transmissão para ${active} destino(s)? O OBS pode continuar publicando.`)) return;
+    if (!armed && testing && !confirm("Há um Live Test em andamento. Armar encerra o teste. Continuar?")) return;
     if (!armed) {
       const bad = status!.destinations.filter((d) => d.enabled && !d.flaggedDuplicate && d.health?.status === "unreachable").map((d) => d.name);
       const warn = bad.length ? `\n\nAtenção: ${bad.join(", ")} não respondeu na última verificação de link.` : "";
@@ -38,6 +40,7 @@ export function Tally({ status, connected }: { status: Status | null; connected:
         {source.ready && <div><dt>Sinal</dt><dd>{source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")}</dd></div>}
         {armed && <div><dt>Destinos</dt><dd>{running} de {active} no ar</dd></div>}
         {source.disarmInSeconds !== null && <div><dt>Desarme</dt><dd>em {source.disarmInSeconds}s sem o OBS</dd></div>}
+        {testing && <div><dt>Teste</dt><dd><a href="#teste">{testing.targets.map((t) => t.name).join(", ")}</a></dd></div>}
         {!connected && <div><dt>Painel</dt><dd>reconectando…</dd></div>}
       </dl>
       <button className={armed ? "tally-btn stop" : "tally-btn go"} onClick={() => void toggle()} disabled={busy}>
