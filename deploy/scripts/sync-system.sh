@@ -42,6 +42,7 @@ if [ "$PHASE" = pre ]; then
   install_if_changed "$HERE/deploy/scripts/msh-doctor.sh" /usr/local/sbin/msh-doctor 755 || true
   install_if_changed "$HERE/deploy/scripts/msh-backup.sh" /usr/local/sbin/msh-backup 755 || true
   install_if_changed "$HERE/deploy/scripts/msh-acceptance.sh" /usr/local/sbin/msh-acceptance 755 || true
+  install_if_changed "$HERE/deploy/scripts/msh-whisper.sh" /usr/local/sbin/msh-whisper 755 || true
   /usr/local/sbin/msh-tls internal
   /usr/local/sbin/msh-tls renew
   ADMIN_IPS_ENV="$(grep '^ADMIN_ALLOWED_IPS=' "$ENV_FILE" | cut -d= -f2- || true)"

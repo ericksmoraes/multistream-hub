@@ -11,6 +11,19 @@ Cada etapa: apresentar arquitetura → critérios de aceite → implementar → 
 6. **Segurança, auditoria e hardening** ✅ (auth, CSRF, rate limit, criptografia de keys, TLS)
 7. **Testes finais, documentação e deploy** ✅ (versão 1.0.0)
 
+## Versão 1.2
+
+8. **Corte Automático Inteligente e Publicação Automática** ✅ (BETA)
+
+## Edições (futuro)
+
+| Edição | Inclui |
+|---|---|
+| **Básica** | Multistream (OBS → vários destinos), painel, Health Check, Live Test, histórico, backup, segurança |
+| **Pro** | Tudo da Básica + Corte Automático Inteligente, Publicação Automática, contagem de público e recursos de IA |
+
+Ainda não há separação por licença: tudo está disponível nesta versão. A separação Básica/Pro é planejamento futuro.
+
 ## Melhorias futuras
 
 - Supervisor do FFmpeg em serviço próprio, para atualizar sem interromper a live.

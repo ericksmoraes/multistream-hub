@@ -8,6 +8,9 @@ const EVENT: Record<string, string> = {
   dest_running: "Destino no ar", dest_exited: "Destino caiu",
   dest_created: "Destino criado", dest_updated: "Destino alterado", dest_removed: "Destino removido",
   ingest_rotated: "Nova key do OBS",
+  clip_created: "Corte criado", paused: "Transmissão pausada", resumed: "Transmissão retomada",
+  post_published: "Publicado na rede", post_failed: "Falha ao publicar", link_status: "Saúde do link",
+  test_started: "Live Test iniciado", test_finished: "Live Test concluído",
 };
 
 export function History() {

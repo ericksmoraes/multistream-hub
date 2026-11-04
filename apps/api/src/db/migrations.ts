@@ -150,4 +150,35 @@ CREATE TABLE audience_providers (
 );
 `,
   },
+  {
+    id: "006_v1_2_cortes_publicacao",
+    sql: `
+CREATE TABLE app_settings (
+  key        text PRIMARY KEY,
+  value      jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE clips (
+  id         uuid PRIMARY KEY,
+  created_at timestamptz NOT NULL,
+  status     text NOT NULL CHECK (status IN ('processing','ready','approved','discarded','failed')),
+  data       jsonb NOT NULL
+);
+CREATE INDEX clips_created_idx ON clips (created_at DESC);
+CREATE TABLE social_accounts (
+  network    text PRIMARY KEY CHECK (network IN ('x','tiktok','instagram')),
+  data       jsonb NOT NULL,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE social_posts (
+  id         uuid PRIMARY KEY,
+  clip_id    uuid NOT NULL,
+  network    text NOT NULL,
+  status     text NOT NULL,
+  created_at timestamptz NOT NULL,
+  data       jsonb NOT NULL
+);
+CREATE INDEX social_posts_created_idx ON social_posts (created_at DESC);
+`,
+  },
 ];

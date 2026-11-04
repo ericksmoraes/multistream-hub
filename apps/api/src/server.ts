@@ -21,6 +21,12 @@ import { PgAudienceRepo } from "./db/audience-repo.js";
 import { PreviewService } from "./engine/preview.js";
 import { SecurityService } from "./engine/security.js";
 import { ServerInfo } from "./engine/server-info.js";
+import { join } from "node:path";
+import { SettingsService, MemorySettingsRepo, type SettingsRepo } from "./engine/settings.js";
+import { Recorder } from "./engine/recorder.js";
+import { ClipService, MemoryClipRepo, type ClipRepo } from "./engine/clips.js";
+import { SocialService, MemorySocialRepo, type SocialRepo } from "./engine/social.js";
+import { PgClipRepo, PgSettingsRepo, PgSocialRepo } from "./db/v12-repos.js";
 import { EngineStore } from "./engine/store.js";
 import type { HistorySink, Store } from "./engine/types.js";
 import { log } from "./log.js";
@@ -50,6 +56,9 @@ async function main(): Promise<void> {
   let users: UserRepo;
   let audit: AuditRepo;
   let audienceRepo: AudienceRepo;
+  let settingsRepo: SettingsRepo;
+  let clipRepo: ClipRepo;
+  let socialRepo: SocialRepo;
   const pool = cfg.databaseUrl ? createPool(cfg.databaseUrl) : null;
 
   if (pool) {
@@ -72,6 +81,9 @@ async function main(): Promise<void> {
     if (pruned) await au.append({ actor: "sistema", action: "audit.prune", result: "ok", details: { removed: pruned } });
     audit = au;
     audienceRepo = new PgAudienceRepo(pool);
+    settingsRepo = new PgSettingsRepo(pool);
+    clipRepo = new PgClipRepo(pool);
+    socialRepo = new PgSocialRepo(pool);
     log("info", "storage", { backend: "postgresql" });
   } else {
     store = new EngineStore(cfg.dataDir, box);
@@ -82,6 +94,9 @@ async function main(): Promise<void> {
     users = new MemoryUserRepo();
     audit = new MemoryAuditRepo();
     audienceRepo = new MemoryAudienceRepo();
+    settingsRepo = new MemorySettingsRepo();
+    clipRepo = new MemoryClipRepo();
+    socialRepo = new MemorySocialRepo();
     log("warn", "storage", { backend: "arquivo (DATABASE_URL não definido: só para desenvolvimento)" });
   }
 
@@ -120,12 +135,28 @@ async function main(): Promise<void> {
 
   const audience = new AudienceService({ store, repo: audienceRepo, box, isLive: () => engine.status().live, activeIds: () => engine.runningIds() });
   await audience.start();
-  engine.attachExtra(() => ({ audience: audience.snapshot() }));
+  // ---- 1.2: tela de intervalo, gravação, Corte IA e Publicação Automática
+  const settings = await new SettingsService(settingsRepo, box).load();
+  engine.attachSlate(mediamtxProbe(cfg.mediamtxApiUrl, "slate"), settings.get("live").slateText);
+  const cs = settings.get("clips");
+  const recorder = new Recorder({ ffmpegPath: cfg.ffmpegPath, inputUrl: `${cfg.mediamtxRtmpUrl}/${cfg.ingestPath}`, dir: join(cfg.dataDir, "recordings"),
+    retentionHours: cs.retentionHours, maxGb: cs.maxGb, sourceReady: () => engine.status().source.ready });
+  const clips = new ClipService({ recorder, repo: clipRepo, settings, ffmpegPath: cfg.ffmpegPath, clipsDir: join(cfg.dataDir, "clips"), history,
+    audienceTotal: () => audience.snapshot().total });
+  const social = new SocialService({ repo: socialRepo, clips: clipRepo, box, settings, history, clipFile: (c, k) => clips.file(c, k) });
+  const warn = (what: string) => (e: Error) => log("warn", what, { error: e.message });
+  clips.onApproved = (c) => void social.draftFor(c).catch(warn("rascunhos de publicação falharam"));
+  engine.onLive({ start: () => clips.start(), end: () => void clips.stop().catch(warn("parar a gravação falhou")) });
+  social.start();
+  void clips.prune().catch(warn("limpeza de cortes falhou"));
+  setInterval(() => { void clips.prune().catch(warn("limpeza de cortes falhou")); try { recorder.prune(); } catch (e) { warn("limpeza de gravações falhou")(e as Error); } }, 6 * 3600_000).unref();
+  engine.attachExtra(() => ({ audience: audience.snapshot(), ai: { provider: settings.get("ai").provider, autoClip: settings.get("clips").auto, recording: recorder.recording } }));
+
   const preview = new PreviewService({ ffmpegPath: cfg.ffmpegPath, rtmpBase: cfg.mediamtxRtmpUrl });
   const security = new SecurityService({ users, audit, tlsCertPath: cfg.tlsCertPath, backupStatusPath: cfg.backupStatusPath });
   const serverInfo = new ServerInfo({ lookupUrl: cfg.publicIpLookup });
 
-  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, users, auth, audit, history, health, tests, audience, preview, security, serverInfo });
+  const api = buildServer(version, { engine, adminToken: cfg.adminToken, sessions, users, auth, audit, history, health, tests, audience, preview, security, serverInfo, settings, clips, clipRepo, social, socialRepo });
   const mtxAuth = buildAuthServer(engine);
   api.listen(cfg.port, cfg.host, () => log("info", "api listening", { host: cfg.host, port: cfg.port, version }));
   mtxAuth.listen(cfg.authPort, "127.0.0.1", () => log("info", "mediamtx auth listening", { host: "127.0.0.1", port: cfg.authPort }));
@@ -140,6 +171,8 @@ async function main(): Promise<void> {
       void (async () => {
         health.stop();
         audience.stop();
+        social.stop();
+        await clips.stop();
         await tests.cancel("serviço encerrado");
         await engine.stop();
         api.closeAllConnections();

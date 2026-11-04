@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, duration, fmtViewers, type Destination, type Status } from "../api";
-import { IAlert, IBroadcast, ICheck, IChart, IClock, IDots, IFlask, IGauge, IHeart, IInfo, IPlay, IPlus, IRefresh, IStop, ITargets, Logo } from "../icons";
+import { IAlert, IBroadcast, ICheck, IChart, IClock, IDots, IFlask, IGauge, IHeart, IInfo, IPlay, IPlus, IRefresh, ITargets } from "../icons";
 import { useCan } from "../role";
 import { AreaChart, Card, Donut, PlatformBadge, Signal, Sparkline } from "../ui";
 import type { Point } from "../useSeries";
+import { LiveHero } from "./LiveHero";
 
 const mbps = (k: number | null | undefined) => (k ? (k / 1000).toFixed(1) : "–");
 
@@ -20,9 +21,8 @@ function useTick() {
   useEffect(() => { const t = setInterval(() => set((n) => n + 1), 1000); return () => clearInterval(t); }, []);
 }
 
-export function Dashboard({ status, series, user }: { status: Status; series: Point[]; user: string }) {
+export function Dashboard({ status, series }: { status: Status; series: Point[]; user: string }) {
   useTick();
-  const can = useCan();
   const dests = status.destinations.filter((d) => !d.flaggedDuplicate);
   const active = dests.filter((d) => d.worker);
   const running = dests.filter((d) => d.worker?.state === "running");
@@ -33,7 +33,7 @@ export function Dashboard({ status, series, user }: { status: Status; series: Po
 
   return (
     <div className="dash">
-      <Hero status={status} user={user} canOperate={can("operator")} />
+      <LiveHero status={status} />
       {!status.ingest.configured && <p className="notice">Gere a key do OBS em <a href="#config">Configurações</a> antes de transmitir.</p>}
       <div className="stats">
         <Stat icon={<IBroadcast size={30} />} tone="violet" value={dests.length} label="Destinos configurados" foot={<a href="#destinos">Gerenciar →</a>} />
@@ -56,84 +56,6 @@ export function Dashboard({ status, series, user }: { status: Status; series: Po
     </div>
   );
 }
-
-function Hero({ status, user, canOperate }: { status: Status; user: string; canOperate: boolean }) {
-  const [busy, setBusy] = useState(false);
-  const { armed, live, source } = status;
-  const title = live ? "Transmissão ativa" : armed ? (source.ready ? "Armado: conectando destinos" : "Armado: aguardando o OBS") : status.test ? "Live Test em andamento" : "Fora do ar";
-  async function toggle() {
-    if (armed && !confirm(live ? "Parar a transmissão para todos os destinos? O OBS pode continuar publicando." : "Parar (desarmar o motor)?")) return;
-    if (!armed) {
-      const bad = status.destinations.filter((d) => d.enabled && !d.flaggedDuplicate && d.health?.status === "unreachable").map((d) => d.name);
-      const msg = `Iniciar? Os destinos habilitados começam a transmitir assim que o OBS publicar.${status.test ? "\n\nO Live Test em andamento será encerrado." : ""}${bad.length ? `\n\nAtenção: ${bad.join(", ")} não respondeu na última verificação de link.` : ""}`;
-      if (!confirm(msg)) return;
-    }
-    setBusy(true);
-    try { await api("POST", armed ? "/engine/disarm" : "/engine/arm"); } catch (e) { alert((e as Error).message); } finally { setBusy(false); }
-  }
-  return (
-    <section className="hero">
-      <div className="hero-brand">
-        <Logo size={120} />
-        <div>
-          <p className="hero-hello">Olá, {user}. Bem-vindo ao</p>
-          <h1>MultiStream Hub</h1>
-          <p className="muted">Sua transmissão, em múltiplas plataformas, com total controle.</p>
-        </div>
-      </div>
-      <div className={`livebox ${live ? "is-live" : armed ? "is-armed" : ""}`}>
-        <div className="livebox-info">
-          <p className="livebox-title"><span className={`dot ${live ? "dot-ok pulse" : armed ? "dot-warn" : "dot-off"}`} />{title}</p>
-          <p className="timer num">{hms(since(status.liveSince))} <IClock size={20} /></p>
-          {canOperate && (
-            <div className="livebox-actions">
-              {armed
-                ? <button className="btn-danger" disabled={busy} onClick={() => void toggle()}><IStop size={16} /> Stop</button>
-                : <button className="btn-play" disabled={busy} onClick={() => void toggle()}><IPlay size={16} /> Play</button>}
-            </div>
-          )}
-        </div>
-        <Preview status={status} />
-      </div>
-    </section>
-  );
-}
-
-/** Tela do OBS (um quadro a cada 5 s) e o público somado das plataformas. */
-function Preview({ status }: { status: Status }) {
-  const { source, live } = status;
-  const hasSignal = source.ready || status.test?.source === "synthetic";
-  const [tick, setTick] = useState(0);
-  const [ok, setOk] = useState(false);
-  useEffect(() => {
-    if (!hasSignal) { setOk(false); return; }
-    const t = setInterval(() => setTick((n) => n + 1), 5000);
-    return () => clearInterval(t);
-  }, [hasSignal]);
-  const a = status.audience;
-  const tip = a?.destinations.map((d) => `${d.name}: ${d.status === "ok" ? fmtViewers(d.viewers ?? 0) : { offline: "fora do ar", unsupported: "sem contagem", no_channel: "canal não configurado", no_credentials: "sem credencial", error: d.message ?? "erro" }[d.status as Exclude<typeof d.status, "ok">]}`).join("\n");
-  return (
-    <div className={`livebox-src${ok && hasSignal ? " has-img" : ""}`}>
-      {hasSignal && <img src={`/api/engine/preview.jpg?t=${tick}`} alt="Tela do OBS" onLoad={() => setOk(true)} onError={() => setOk(false)} />}
-      {live && <span className="badge-live">LIVE</span>}
-      {(!ok || !hasSignal) && (
-        <>
-          <IBroadcast size={44} />
-          <strong>{source.ready ? "OBS publicando" : source.reachable ? "OBS sem sinal" : "MediaMTX inacessível"}</strong>
-          <span className="muted small">{source.ready ? `${source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")} · há ${duration(since(source.readyTime))}` : "inicie a transmissão no OBS"}</span>
-        </>
-      )}
-      {ok && hasSignal && source.ready && <span className="src-caption small">{source.tracks.map((t) => (t === "MPEG-4 Audio" ? "AAC" : t === "H264" ? "H.264" : t)).join(" + ")} · há {duration(since(source.readyTime))}</span>}
-      {source.disarmInSeconds !== null && <span className="warn small src-warn">para em {source.disarmInSeconds}s sem o OBS</span>}
-      {live && (
-        <span className="viewers" title={tip || "Configure a contagem de público em Configurações"}>
-          <IEye /> {a?.total !== null && a?.total !== undefined ? fmtViewers(a.total) : "–"}
-        </span>
-      )}
-    </div>
-  );
-}
-const IEye = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" /></svg>;
 
 function Stat({ icon, tone, value, label, foot }: { icon: React.ReactNode; tone: string; value: React.ReactNode; label: string; foot?: React.ReactNode }) {
   return (
@@ -273,6 +195,11 @@ const EV: Record<string, { t: (e: Ev) => string; k: "ok" | "bad" | "info" }> = {
   test_started: { t: () => "Live Test iniciado", k: "info" },
   test_finished: { t: (e) => `Live Test: ${e.message?.split(" ")[0]}`, k: "info" },
   ingest_rotated: { t: () => "Nova key do OBS", k: "info" },
+  clip_created: { t: (e) => `Corte criado: ${e.message?.split(" (")[0] ?? ""}`, k: "ok" },
+  paused: { t: () => "Transmissão pausada (tela de intervalo)", k: "info" },
+  resumed: { t: () => "Transmissão retomada", k: "ok" },
+  post_published: { t: (e) => `Publicado no ${e.message?.split(":")[0]?.replace("x", "X").replace("tiktok", "TikTok").replace("instagram", "Instagram") ?? ""}`, k: "ok" },
+  post_failed: { t: (e) => `Falha ao publicar: ${e.message?.split(":")[0] ?? ""}`, k: "bad" },
 };
 function ago(iso: string): string {
   const s = since(iso);
@@ -317,3 +244,4 @@ function Activity() {
 }
 const IList2 = () => <IChartList />;
 function IChartList() { return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M7 9h6M7 13h10M7 17h4" /></svg>; }
+function IEye() { return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z" /><circle cx="12" cy="12" r="3" /></svg>; }

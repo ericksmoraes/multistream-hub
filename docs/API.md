@@ -33,6 +33,15 @@ auditoria.
 | `GET /engine/preview.jpg` | leitura | Quadro atual do sinal (JPEG; 204 sem sinal) |
 | `GET /engine/server` | leitura | `{localIps, publicIp}` |
 | `GET /engine/security` | leitura | `{secure, issues:[{id, level, message}]}` |
+| `POST /engine/pause` · `/engine/resume` | operador | Tela de intervalo · voltar ao OBS |
+| `GET` · `PUT /engine/settings` | leitura · admin | IA, cortes, textos e tela de intervalo (segredos nunca voltam) |
+| `GET /engine/clips` · `POST {lastSeconds: 30\|60\|120}` | leitura · operador | Cortes · corte manual |
+| `GET /engine/clips/:id/file?kind=horizontal\|vertical\|thumb` | leitura | Vídeo (com Range) ou miniatura |
+| `POST /engine/clips/:id/approve` · `/discard` · `PATCH {title}` | operador | Aprovar (gera posts), descartar, renomear |
+| `GET /engine/social/accounts` · `PUT /engine/social/accounts/:rede` | leitura · admin | Contas (sem segredos) · configurar |
+| `POST /engine/social/connect/:rede` | admin | URL de login da rede |
+| `GET /social/:rede/callback` | (state) | Volta do login da rede |
+| `GET /engine/social/posts` · `POST /:id/publish` · `PATCH /:id` · `POST /:id/cancel` | leitura · admin · admin · operador | Fila de posts |
 | `GET` · `PUT /engine/audience/providers` | leitura · admin | Quais plataformas têm credencial · `{provider, apiKey?, clientId?, clientSecret?, remove?}` |
 | `GET /engine/destinations` · `POST` | leitura · admin | Lista · cria `{name, url, streamKey, mode?, enabled?, videoBitrateKbps?}` |
 | `GET` · `PATCH` · `DELETE /engine/destinations/:id` | leitura · admin* · admin | *operador pode só `{enabled}` |

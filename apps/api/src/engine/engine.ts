@@ -9,6 +9,8 @@ import { MAX_DESTINATIONS, ValidationError, type ValidDestination } from "./vali
 import { DestinationWorker, type WorkerSnapshot } from "./worker.js";
 import type { DestinationHealth, HealthMonitor } from "./health.js";
 import { detectPlatform } from "./platforms.js";
+import { SLATE_PATH, SlateService } from "./slate.js";
+import { execFile } from "node:child_process";
 
 export interface EngineOptions {
   store: Store;
@@ -80,9 +82,61 @@ export class Engine {
   private liveSince: string | null = null;
   private readonly history: HistorySink;
   private health: HealthMonitor | null = null;
+  private paused = false;
+  private pausedSince: string | null = null;
+  private slateToken: string | null = null;
+  private slate: SlateService | null = null;
+  private slateText = "Intervalo — voltamos já";
+  private srcMetrics: { bitrateKbps: number | null; fps: number | null; width: number | null; height: number | null } = { bitrateKbps: null, fps: null, width: null, height: null };
+  private lastBytes: { b: number; t: number } | null = null;
+  private liveHooks: Array<{ start: (sessionStart: string) => void; end: () => void }> = [];
 
   constructor(private readonly o: EngineOptions) {
     this.history = o.history ?? nullHistory;
+  }
+
+  /** Serviços que acompanham o início e o fim de cada live (ex.: gravação para os cortes). */
+  onLive(hook: { start: (sessionStart: string) => void; end: () => void }): void {
+    this.liveHooks.push(hook);
+  }
+
+  /** Tela de intervalo: precisa de um probe do path "slate". */
+  attachSlate(probe: () => Promise<{ ready: boolean }>, text?: string): void {
+    this.slate = new SlateService({ ffmpegPath: this.o.ffmpegPath, rtmpBase: this.o.inputUrl.replace(/\/[^/]+$/, ""), probe, setToken: (t) => { this.slateToken = t; } });
+    if (text) this.slateText = text;
+  }
+
+  setSlateText(text: string): void {
+    this.slateText = text.slice(0, 60) || this.slateText;
+  }
+
+  /** Pausar: os destinos passam a receber a tela de intervalo; a live continua aberta nas plataformas. */
+  async pause(): Promise<void> {
+    if (!this.armed) throw new ConflictError("a transmissão não está ativa");
+    if (this.paused) return;
+    if (!this.slate) throw new ConflictError("tela de intervalo indisponível");
+    const w = this.srcMetrics.width ?? 1280, h = this.srcMetrics.height ?? 720;
+    await this.slate.start({ width: w - (w % 2), height: h - (h % 2), fps: Math.min(60, Math.round(this.srcMetrics.fps ?? 30)) || 30 }, this.slateText);
+    this.paused = true;
+    this.pausedSince = new Date().toISOString();
+    this.sourceLostAt = null;
+    log("info", "engine paused");
+    this.history.event({ type: "paused" });
+    await Promise.all([...this.workers.values()].map((wk) => wk.restart()));
+    await this.tick();
+  }
+
+  /** Voltar da pausa: os destinos voltam a receber o OBS. */
+  async resume(): Promise<void> {
+    if (!this.paused) return;
+    if (!this.source.ready) throw new ConflictError("o OBS não está publicando: inicie a transmissão no OBS para voltar");
+    this.paused = false;
+    this.pausedSince = null;
+    log("info", "engine resumed");
+    this.history.event({ type: "resumed" });
+    await Promise.all([...this.workers.values()].map((wk) => wk.restart()));
+    await this.tick();
+    await this.slate?.stop();
   }
 
   /** Liga o Link Health Check (Etapa 4). */
@@ -111,6 +165,7 @@ export class Engine {
     await Promise.all([...this.workers.values()].map((w) => w.stop()));
     this.workers.clear();
     this.removeLock();
+    await this.slate?.stop();
     this.endLive("serviço encerrado");
   }
 
@@ -120,6 +175,7 @@ export class Engine {
       try {
         const prevReady = this.source.ready;
         this.source = await this.o.probe();
+        this.measureSource(prevReady);
         if (prevReady !== this.source.ready) {
           log("info", this.source.ready ? "source online" : "source offline", { tracks: this.source.tracks });
           this.history.event({ type: this.source.ready ? "source_online" : "source_offline", message: this.source.tracks.join(", ") || null });
@@ -138,7 +194,44 @@ export class Engine {
     return next;
   }
 
+  /** Bitrate de entrada (bytes recebidos pelo MediaMTX) e, ao conectar, FPS e resolução lidos do vídeo. */
+  private measureSource(prevReady: boolean): void {
+    const now = Date.now();
+    if (!this.source.ready) {
+      this.srcMetrics = { bitrateKbps: null, fps: null, width: null, height: null };
+      this.lastBytes = null;
+      return;
+    }
+    const b = this.source.bytesReceived;
+    if (typeof b === "number") {
+      if (this.lastBytes && now > this.lastBytes.t && b >= this.lastBytes.b)
+        this.srcMetrics.bitrateKbps = Math.round(((b - this.lastBytes.b) * 8) / (now - this.lastBytes.t));
+      this.lastBytes = { b, t: now };
+    }
+    if (!prevReady || this.srcMetrics.fps === null) void this.probeVideo();
+  }
+
+  private probing = false;
+  private probeVideo(): void {
+    if (this.probing) return;
+    this.probing = true;
+    const ffprobe = this.o.ffmpegPath.replace(/ffmpeg$/, "ffprobe");
+    execFile(ffprobe, ["-v", "error", "-rw_timeout", "5000000", "-select_streams", "v:0", "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate", "-of", "json", this.o.inputUrl],
+      { timeout: 10_000 }, (err, out) => {
+        this.probing = false;
+        if (err) return;
+        try {
+          const s = (JSON.parse(out) as { streams?: Array<{ width?: number; height?: number; avg_frame_rate?: string; r_frame_rate?: string }> }).streams?.[0];
+          if (!s) return;
+          const rate = (v?: string) => { const [a, b] = (v ?? "").split("/").map(Number); return a && b ? a / b : null; };
+          const fps = rate(s.avg_frame_rate) ?? rate(s.r_frame_rate);
+          this.srcMetrics = { ...this.srcMetrics, fps: fps ? Math.round(fps * 100) / 100 : null, width: s.width ?? null, height: s.height ?? null };
+        } catch { /* saída inesperada */ }
+      });
+  }
+
   private applyDisarmRule(): void {
+    if (this.paused) { this.sourceLostAt = null; return; }
     if (this.source.ready) {
       this.sourceLostAt = null;
       return;
@@ -155,7 +248,7 @@ export class Engine {
   }
 
   private async reconcile(): Promise<void> {
-    const live = this.armed && this.source.ready;
+    const live = this.armed && (this.paused ? !!this.slate?.running : this.source.ready);
     const wanted = new Set(live ? this.o.store.list().filter((d) => d.enabled && !d.flaggedDuplicate).map((d) => d.id) : []);
 
     for (const [id, w] of this.workers) {
@@ -187,6 +280,7 @@ export class Engine {
     if (on && !this.liveOpen) {
       this.liveOpen = true;
       this.liveSince = new Date().toISOString();
+      for (const h of this.liveHooks) { try { h.start(this.liveSince); } catch (e) { log("error", "live hook failed", { error: (e as Error).message }); } }
       this.history.liveStarted([...wanted].map((id) => ({ id, name: this.o.store.get(id)?.name ?? id })));
     }
   }
@@ -195,6 +289,7 @@ export class Engine {
     if (!this.liveOpen) return;
     this.liveOpen = false;
     this.liveSince = null;
+    for (const h of this.liveHooks) { try { h.end(); } catch (e) { log("error", "live hook failed", { error: (e as Error).message }); } }
     this.history.liveEnded(reason);
   }
 
@@ -202,10 +297,10 @@ export class Engine {
     const d = this.o.store.get(id);
     if (!d) throw new Error("destino removido");
     const key = this.o.store.streamKey(id);
-    const tracks = this.source.tracks;
+    const tracks = this.paused ? ["H264", "MPEG-4 Audio"] : this.source.tracks;
     const mode = effectiveMode(d.mode, tracks);
     const args = buildFfmpegArgs({
-      inputUrl: this.o.inputUrl,
+      inputUrl: this.paused ? this.o.inputUrl.replace(/[^/]+$/, SLATE_PATH) : this.o.inputUrl,
       targetUrl: targetUrl(d.url, key),
       mode,
       hasAudio: tracks.length === 0 || tracks.some((t) => /audio|opus|g711|lpcm|mp3/i.test(t)),
@@ -297,9 +392,11 @@ export class Engine {
   async disarm(): Promise<void> {
     const was = this.armed;
     this.armed = false;
+    if (this.paused) { this.paused = false; this.pausedSince = null; }
     log("info", "engine disarmed");
     if (was) this.history.event({ type: "disarmed" });
     await this.tick();
+    await this.slate?.stop();
     this.endLive("desarmado pelo operador");
   }
 
@@ -308,10 +405,13 @@ export class Engine {
     return {
       armed: this.armed,
       live: this.liveLockWanted,
+      paused: this.paused,
+      pausedSince: this.pausedSince,
       /** Início da live atual (primeiro destino no ar), até o desarme. */
       liveSince: this.liveSince,
       source: {
         ...this.source,
+        ...this.srcMetrics,
         disarmInSeconds:
           this.armed && this.sourceLostAt
             ? Math.max(0, Math.ceil(this.o.disarmAfterSeconds - (Date.now() - this.sourceLostAt) / 1000))
@@ -411,6 +511,8 @@ export class Engine {
     const local = LOOPBACK.has(r.ip ?? "");
     switch (r.action) {
       case "publish": {
+        if (r.path === SLATE_PATH)
+          return local && r.user === "msh-slate" && !!this.slateToken && typeof r.password === "string" && safeEqual(r.password, this.slateToken);
         if (r.path === TEST_PATH)
           return local && r.user === "msh-test" && !!this.testPublishToken && typeof r.password === "string" && safeEqual(r.password, this.testPublishToken);
         if (r.path !== this.o.ingestPath || r.protocol !== "rtmp") return false;
@@ -419,7 +521,7 @@ export class Engine {
         return verifyKey(r.password, ingest.keyHash);
       }
       case "read":
-        return local && (r.path === this.o.ingestPath || r.path === TEST_PATH); // só o próprio motor lê, via loopback
+        return local && (r.path === this.o.ingestPath || r.path === TEST_PATH || r.path === SLATE_PATH); // só o próprio motor lê, via loopback
       case "api":
         return local;
       default:

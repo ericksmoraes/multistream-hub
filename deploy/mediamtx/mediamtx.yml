@@ -34,8 +34,11 @@ moq: false
 # --- Paths aceitos. Qualquer outro nome é recusado.
 #   live: o OBS publica aqui (com a key do OBS).
 #   test: fonte sintética do Live Test (Etapa 5), só a partir do próprio servidor, com credencial por teste.
+#   slate: tela de intervalo do botão Pausar (1.2), idem.
 paths:
   live:
     source: publisher
   test:
+    source: publisher
+  slate:
     source: publisher

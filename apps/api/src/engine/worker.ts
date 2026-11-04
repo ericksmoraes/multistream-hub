@@ -60,6 +60,7 @@ export class DestinationWorker {
   private retryAt: number | null = null;
   private startedAt: number | null = null;
   private restarts = 0;
+  private intentional = false;
   private failures = 0;
   private mode: EffectiveMode | null = null;
   private secrets: string[] = [];
@@ -104,7 +105,7 @@ export class DestinationWorker {
     if (!this.wanted) return;
     this.clearTimer();
     this.failures = 0;
-    if (this.child) await this.killChild();
+    if (this.child) { this.intentional = true; await this.killChild(); }
     this.clearTimer();
     this.failures = 0;
     if (this.wanted && !this.child) this.spawnNow();
@@ -232,6 +233,7 @@ export class DestinationWorker {
     this.startedAt = null;
     for (const w of this.exitWaiters.splice(0)) w();
     log("info", "ffmpeg exited", { destination: this.o.id, name: this.o.name, code, signal, ranMs });
+    if (this.intentional) { this.intentional = false; return; } // reinício pedido (troca de key, pausa): não conta como queda
     if (!this.wanted) return;
     this.o.onEvent?.("dest_exited", `código ${code ?? signal}${this.lastError ? `: ${this.lastError}` : ""}`);
     this.o.onExit?.();

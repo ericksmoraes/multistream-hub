@@ -52,7 +52,11 @@ export interface Status {
   armed: boolean;
   live: boolean;
   liveSince: string | null;
-  source: { ready: boolean; reachable: boolean; tracks: string[]; readyTime: string | null; disarmInSeconds: number | null };
+  paused?: boolean;
+  pausedSince?: string | null;
+  ai?: { provider: string; autoClip: boolean; recording: boolean };
+  source: { ready: boolean; reachable: boolean; tracks: string[]; readyTime: string | null; disarmInSeconds: number | null;
+    bitrateKbps?: number | null; fps?: number | null; width?: number | null; height?: number | null };
   ingest: { configured: boolean; user: string; path: string; rotatedAt: string | null; server?: string };
   destinations: Destination[];
   test: TestStatus | null;

@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.0 — Corte Automático Inteligente e Publicação Automática
+- **Topo "Transmissão Ativa"**: selo AO VIVO/PAUSADO, cronômetro, bitrate e FPS reais do sinal do OBS (bitrate
+  medido no MediaMTX; FPS e resolução lidos do vídeo), gráfico do bitrate, botões **Pausar**/**Voltar**,
+  **Encerrar** e **Corte IA**, tela do OBS com público e cartão do agente de IA.
+- **Pausar**: as plataformas passam a receber uma tela de intervalo (texto configurável) e a live continua aberta;
+  **Voltar** retoma o OBS. Durante a pausa o motor não desarma por falta do OBS.
+- **Gravação contínua** da live (sem recodificar, blocos de 10 s), com retenção e limite de disco.
+- **Corte Automático Inteligente** (BETA): picos de áudio e saltos de público geram candidatos; a IA escolhida em
+  Configurações (**Claude**, **OpenAI** ou **modelo local via Ollama**) vê quadros e transcrição, decide, ajusta e
+  dá título e motivo. Cortes em 16:9 e 9:16 (fundo desfocado), legenda opcional (Whisper local ou OpenAI).
+  **Corte IA** manual: últimos 30 s, 1 min ou 2 min. Página de cortes com player, aprovar, renomear, baixar, descartar.
+- **Publicação Automática**: X, TikTok e Instagram (APIs oficiais, apps do usuário, login pela própria rede ou token
+  colado no Instagram). Por rede: ligado/desligado, **com aprovação** ou **automática**, formato; TikTok em rascunho
+  (caixa de entrada) ou direto. A IA escreve o texto de cada rede dentro do limite; edição antes de publicar; fila com
+  até 3 tentativas, link do post e registro no histórico e na auditoria.
+- `msh ia instalar-whisper` instala a transcrição local.
+
 ## 1.1.0
 - Botões **Play** e **Stop** no lugar de Armar/Encerrar.
 - **Tela do OBS** no painel: um quadro do sinal que chega ao servidor a cada 5 s (também durante o Live Test com

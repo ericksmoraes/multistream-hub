@@ -27,6 +27,7 @@ case "${1:-} ${2:-}" in
   "backup "*) shift; exec /usr/local/sbin/msh-backup "$@" ;;
   "restore "*) shift; exec /usr/local/sbin/msh-backup restore "$@" ;;
   "acceptance "*) exec /usr/local/sbin/msh-acceptance ;;
+  "ia instalar-whisper") shift 2; exec /usr/local/sbin/msh-whisper "$@" ;;
 esac
 
 set -a

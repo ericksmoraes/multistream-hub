@@ -89,3 +89,40 @@ O painel soma os espectadores das plataformas que oferecem essa informação por
 TikTok, Instagram, Facebook e X não oferecem essa contagem publicamente e aparecem como "sem contagem". A consulta
 acontece a cada 30 s só durante a live. No YouTube, cada live consome cerca de 100 unidades da cota diária gratuita
 (10.000) para achar o vídeo, mais 1 unidade por consulta.
+
+## Pausar a transmissão
+
+**Pausar** troca o sinal enviado às plataformas por uma tela de intervalo (texto em Configurações > Agente de IA e
+cortes > Tela de intervalo). A live continua aberta e o público vê a tela. **Voltar** retoma o OBS (que precisa estar
+publicando). **Encerrar** para a transmissão de vez. Durante a pausa o motor não desarma por falta do OBS.
+
+## Corte Automático Inteligente (BETA)
+
+Durante a live o servidor grava o sinal (sem recodificar). A cada minuto ele procura picos de áudio (gritos, risadas,
+empolgação) e saltos de público. Com uma IA configurada, ela vê quadros e a transcrição de cada candidato, decide se
+vale um corte, ajusta o início e o fim e escreve título e motivo. Sem IA, os cortes saem pelos picos.
+
+- **Corte IA** (topo do Dashboard): corta agora os últimos 30 s, 1 min ou 2 min.
+- **Corte Automático** (menu): assistir em 9:16 ou 16:9, aprovar, renomear, baixar ou descartar.
+- **Configurações > Agente de IA e cortes**: provedor (Claude, OpenAI ou modelo local via Ollama), modelo, chave,
+  transcrição (Whisper local: `sudo msh ia instalar-whisper`; ou OpenAI), corte automático ligado/desligado, aprovação
+  automática, máximo por hora, sensibilidade, segundos antes/depois do pico, legenda, retenção e limite de disco.
+
+Espaço em disco: a gravação ocupa cerca do bitrate do OBS (6 Mbps ≈ 2,7 GB por hora). O padrão guarda 24 h e no
+máximo 20 GB.
+
+## Publicação Automática
+
+Quando um corte é aprovado, a IA escreve o texto de cada rede ativa. Em **Publ. Automática**, para cada rede:
+
+1. Crie o aplicativo de desenvolvedor (orientação na própria tela) e cadastre Client ID e Client Secret.
+2. Cadastre no app a URL de redirecionamento mostrada e clique em **Conectar**.
+3. Escolha: **Com aprovação** (o post espera você revisar o texto e clicar em Publicar) ou **Automática**.
+
+| Rede | Observações |
+|---|---|
+| X | Cobrança por uso da API do X (cerca de US$ 0,015 por post), na sua conta de desenvolvedor |
+| TikTok | Até o app passar na auditoria do TikTok, posts diretos ficam privados; o modo **Rascunho** envia para a caixa de entrada do app para você publicar |
+| Instagram | Conta Profissional (Empresa ou Criador); se o login da Meta não aceitar o endereço do painel, cole um token de longa duração |
+
+Para tudo automático: ligue o corte automático, a aprovação automática dos cortes e o modo Automática nas redes.

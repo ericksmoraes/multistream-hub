@@ -10,6 +10,9 @@ import { About } from "./views/About";
 import { Account } from "./views/Account";
 import { Audit } from "./views/Audit";
 import { AudienceSettings } from "./views/AudienceSettings";
+import { AiSettings } from "./views/AiSettings";
+import { Clips } from "./views/Clips";
+import { Publish } from "./views/Publish";
 import { Dashboard } from "./views/Dashboard";
 import { Destinations } from "./views/Destinations";
 import { HealthPage } from "./views/Health";
@@ -21,12 +24,16 @@ import { EnrollRequired } from "./views/TwoFactor";
 import { Users } from "./views/Users";
 import "./styles.css";
 
-type ViewId = "painel" | "destinos" | "saude" | "teste" | "historico" | "auditoria" | "config" | "seguranca" | "conta" | "sobre";
-const NAV: Array<{ id: ViewId; label: string; icon: ReactNode; admin?: boolean }> = [
+type ViewId = "painel" | "destinos" | "saude" | "teste" | "corte" | "publicacao" | "historico" | "auditoria" | "config" | "seguranca" | "conta" | "sobre";
+const IScissors = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><circle cx="6" cy="6" r="3" /><circle cx="6" cy="18" r="3" /><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12" /></svg>;
+const ISend = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true"><path d="M22 2L11 13" /><path d="M22 2l-7 20-4-9-9-4z" /></svg>;
+const NAV: Array<{ id: ViewId; label: string; icon: ReactNode; admin?: boolean; badge?: string }> = [
   { id: "painel", label: "Dashboard", icon: <IHome /> },
   { id: "destinos", label: "Destinos", icon: <ITargets /> },
   { id: "saude", label: "Health Check", icon: <IHeart /> },
   { id: "teste", label: "Live Test", icon: <IFlask /> },
+  { id: "corte", label: "Corte Automático", icon: <IScissors />, badge: "BETA" },
+  { id: "publicacao", label: "Publ. Automática", icon: <ISend /> },
   { id: "historico", label: "Transmissões", icon: <IFilm /> },
   { id: "auditoria", label: "Logs", icon: <IList />, admin: true },
   { id: "config", label: "Configurações", icon: <IGear /> },
@@ -191,12 +198,14 @@ function Shell({ me, onLogout, onChange }: { me: Me; onLogout: () => void; onCha
   else if (view === "seguranca" && isAdmin) page = <Users meId={me.user!.id} />;
   else if (view === "auditoria" && isAdmin) page = <Audit />;
   else if (view === "historico") page = <History />;
+  else if (view === "publicacao") page = <Publish />;
   else if (view === "sobre") page = <About />;
   else if (!status) page = <p className="muted">Conectando ao motor…</p>;
   else if (view === "destinos") page = <Destinations status={status} />;
   else if (view === "saude") page = <HealthPage status={status} />;
   else if (view === "teste") page = <LiveTest status={status} />;
-  else if (view === "config") page = isAdmin ? <div className="config-page"><Ingest status={status} /><AudienceSettings /></div> : <About />;
+  else if (view === "corte") page = <Clips status={status} />;
+  else if (view === "config") page = isAdmin ? <div className="config-page"><AiSettings /><Ingest status={status} /><AudienceSettings /></div> : <About />;
   else page = <Dashboard status={status} series={series} user={me.user!.username} />;
 
   return (
@@ -205,7 +214,7 @@ function Shell({ me, onLogout, onChange }: { me: Me; onLogout: () => void; onCha
         <a className="brand" href="#painel"><Logo size={42} /><span>MultiStream<br /><b>Hub</b></span></a>
         <nav aria-label="Seções">
           {NAV.filter((n) => !n.admin || isAdmin).map((n) => (
-            <a key={n.id} href={`#${n.id}`} aria-current={view === n.id ? "page" : undefined}>{n.icon}<span>{n.label}</span></a>
+            <a key={n.id} href={`#${n.id}`} aria-current={view === n.id ? "page" : undefined}>{n.icon}<span>{n.label}</span>{n.badge && <em className="beta">{n.badge}</em>}</a>
           ))}
         </nav>
         <p className="version">MultiStream Hub v{__APP_VERSION__}</p>

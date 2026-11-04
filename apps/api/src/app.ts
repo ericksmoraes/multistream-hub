@@ -10,6 +10,11 @@ import { PROVIDERS, type AudienceService, type Provider } from "./engine/audienc
 import type { PreviewService } from "./engine/preview.js";
 import type { SecurityService } from "./engine/security.js";
 import type { ServerInfo } from "./engine/server-info.js";
+import { createReadStream, statSync } from "node:fs";
+import type { ClipService, ClipRepo } from "./engine/clips.js";
+import type { SettingsService } from "./engine/settings.js";
+import { NETWORKS, type SocialService, type SocialRepo } from "./engine/social.js";
+import type { Network } from "./engine/ai.js";
 import { safeEqual } from "./engine/crypto.js";
 import type { AuthRequest, Engine } from "./engine/engine.js";
 import { ConflictError, DuplicateError } from "./engine/types.js";
@@ -36,6 +41,11 @@ export interface AppDeps {
   preview?: PreviewService;
   security?: SecurityService;
   serverInfo?: ServerInfo;
+  settings?: SettingsService;
+  clips?: ClipService;
+  clipRepo?: ClipRepo;
+  social?: SocialService;
+  socialRepo?: SocialRepo;
 }
 
 class HttpError extends Error {
@@ -276,6 +286,21 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
       throw new HttpError(404, "not_found");
     }
 
+    // volta do login das redes sociais: sem sessão (o cookie SameSite=Strict não vem nesse redirecionamento);
+    // o parâmetro "state" (aleatório, uso único, 10 min) é o que autoriza.
+    const cb = /^\/social\/(x|tiktok|instagram)\/callback$/.exec(path);
+    if (cb && method === "GET" && deps.social) {
+      const net = cb[1] as Network;
+      let msg = "ok";
+      try {
+        if (url.searchParams.get("error")) throw new Error(url.searchParams.get("error_description") ?? url.searchParams.get("error") ?? "cancelado");
+        await deps.social.callback(net, url.searchParams.get("code") ?? "", url.searchParams.get("state") ?? "");
+        audits.set(res, { actor: "login-rede", details: { network: net } });
+      } catch (e) { msg = (e as Error).message; audits.set(res, { actor: "login-rede", details: { network: net, error: msg.slice(0, 120) } }); }
+      res.writeHead(302, { location: `/#publicacao?rede=${net}&resultado=${encodeURIComponent(msg)}`, "cache-control": "no-store" });
+      return void res.end();
+    }
+
     if (!path.startsWith("/engine") && !path.startsWith("/admin")) throw new HttpError(404, "not_found");
     if (!ctx) throw new HttpError(401, "unauthorized");
     if (ctx.user && mustEnroll(ctx.user)) throw new HttpError(403, "2fa_required", "ative o 2FA para continuar (obrigatório para administradores)");
@@ -314,6 +339,70 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
       }));
     }
     if (method === "GET" && path === "/engine/platforms") return send(res, 200, PLATFORMS);
+    if (method === "POST" && path === "/engine/pause") { await e.pause(); return send(res, 200, e.status()); }
+    if (method === "POST" && path === "/engine/resume") { await e.resume(); return send(res, 200, e.status()); }
+    if (path === "/engine/settings" && deps.settings) {
+      if (method === "GET") return send(res, 200, deps.settings.public());
+      if (method === "PUT") {
+        need(ctx, "admin");
+        try { await deps.settings.update((await readJson(req)) as Record<string, unknown>); } catch (err) { throw new HttpError(400, "invalid_settings", (err as Error).message); }
+        e.setSlateText(deps.settings.get("live").slateText);
+        return send(res, 200, deps.settings.public());
+      }
+    }
+    if (seg[1] === "clips" && deps.clips && deps.clipRepo) {
+      const id = seg[2];
+      if (!id && method === "GET") return send(res, 200, (await deps.clipRepo.list(limitParam(url, 50, 200))).filter((c) => c.status !== "discarded").map(pubClip));
+      if (!id && method === "POST") {
+        const b = (await readJson(req)) as { lastSeconds?: unknown };
+        const n = Number(b.lastSeconds ?? 60);
+        if (![30, 60, 120].includes(n)) throw new HttpError(400, "invalid", "escolha 30, 60 ou 120 segundos");
+        try { return send(res, 201, pubClip(await deps.clips.manual(n))); }
+        catch (err) { throw new HttpError(409, "clip_failed", (err as Error).message); }
+      }
+      if (id && !/^[0-9a-f-]{36}$/.test(id)) throw new HttpError(404, "not_found");
+      const c = id ? await deps.clipRepo.get(id) : null;
+      if (!c) throw new HttpError(404, "not_found");
+      if (seg[3] === "file" && method === "GET") {
+        const kind = url.searchParams.get("kind") ?? "horizontal";
+        if (!["horizontal", "vertical", "thumb"].includes(kind)) throw new HttpError(400, "invalid");
+        const f = deps.clips.file(c, kind as "horizontal");
+        if (!f) throw new HttpError(404, "not_found");
+        return sendFile(req, res, f, kind === "thumb" ? "image/jpeg" : "video/mp4");
+      }
+      if (seg[3] === "approve" && method === "POST") { try { return send(res, 200, pubClip(await deps.clips.approve(id!))); } catch (err) { throw new HttpError(409, "invalid", (err as Error).message); } }
+      if (seg[3] === "discard" && method === "POST") { await deps.clips.discard(id!); return send(res, 200, { discarded: true }); }
+      if (!seg[3] && method === "PATCH") {
+        const b = (await readJson(req)) as { title?: unknown };
+        if (typeof b.title !== "string" || !b.title.trim()) throw new HttpError(400, "invalid", "título obrigatório");
+        return send(res, 200, pubClip((await deps.clips.rename(id!, b.title.trim()))!));
+      }
+    }
+    if (seg[1] === "social" && deps.social) {
+      const s = deps.social;
+      if (seg[2] === "accounts" && !seg[3] && method === "GET") return send(res, 200, await s.publicAccounts());
+      const net = seg[3] as Network;
+      if (seg[2] === "accounts" && NETWORKS.includes(net) && method === "PUT") {
+        need(ctx, "admin");
+        try { await s.configure(net, (await readJson(req)) as Record<string, unknown>); } catch (err) { throw new HttpError(400, "invalid", (err as Error).message); }
+        return send(res, 200, await s.publicAccounts());
+      }
+      if (seg[2] === "connect" && NETWORKS.includes(net) && method === "POST") {
+        need(ctx, "admin");
+        const proto = req.headers["x-forwarded-proto"] === "https" ? "https" : "http";
+        const redirect = `${proto}://${req.headers.host}/api/social/${net}/callback`;
+        try { return send(res, 200, { url: await s.authorizeUrl(net, redirect), redirectUri: redirect }); } catch (err) { throw new HttpError(400, "invalid", (err as Error).message); }
+      }
+      if (seg[2] === "posts" && !seg[3] && method === "GET" && deps.socialRepo) return send(res, 200, await deps.socialRepo.posts(limitParam(url, 50, 200)));
+      const pid = seg[3];
+      if (seg[2] === "posts" && pid && /^[0-9a-f-]{36}$/.test(pid)) {
+        try {
+          if (seg[4] === "publish" && method === "POST") { need(ctx, "admin"); const b = (await readJson(req)) as { caption?: unknown }; return send(res, 200, await s.approvePost(pid, typeof b.caption === "string" ? b.caption : undefined)); }
+          if (!seg[4] && method === "PATCH") { need(ctx, "admin"); const b = (await readJson(req)) as { caption?: unknown }; return send(res, 200, await s.editPost(pid, String(b.caption ?? ""))); }
+          if (seg[4] === "cancel" && method === "POST") { await s.cancelPost(pid); return send(res, 200, { canceled: true }); }
+        } catch (err) { if (err instanceof HttpError) throw err; throw new HttpError(409, "invalid", (err as Error).message); }
+      }
+    }
     if (method === "GET" && path === "/engine/preview.jpg") {
       const jpeg = await deps.preview?.get(e.previewPath());
       if (!jpeg) return void res.writeHead(204, { "cache-control": "no-store" }).end();
@@ -493,6 +582,29 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
   }
 
   return server;
+}
+
+/** Corte como aparece na API (sem o caminho interno dos arquivos). */
+function pubClip(c: import("./engine/clips.js").Clip) {
+  const o: Record<string, unknown> = { ...c };
+  delete o.dir;
+  return o;
+}
+
+/** Envia arquivo com suporte a Range (o player do navegador pede trechos do vídeo). */
+function sendFile(req: IncomingMessage, res: ServerResponse, file: string, type: string): void {
+  const size = statSync(file).size;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(req.headers.range ?? ""));
+  if (m) {
+    const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+    const end = m[1] && m[2] ? Math.min(size - 1, Number(m[2])) : size - 1;
+    if (start >= size || start > end) { res.writeHead(416, { "content-range": `bytes */${size}` }); return void res.end(); }
+    res.writeHead(206, { "content-type": type, "content-range": `bytes ${start}-${end}/${size}`, "accept-ranges": "bytes", "content-length": String(end - start + 1), "cache-control": "private, max-age=300" });
+    createReadStream(file, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { "content-type": type, "content-length": String(size), "accept-ranges": "bytes", "cache-control": "private, max-age=300" });
+  createReadStream(file).pipe(res);
 }
 
 function auditQuery(url: URL, def: number, max: number) {

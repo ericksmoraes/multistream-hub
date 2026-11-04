@@ -176,6 +176,22 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     assert.deepEqual([d1h.health.status, d1h.health.source], ["healthy", "live"], "destino no ar não é sondado");
     assert.equal((await status()).live, true);
 
+    // 7b) Pausar: os destinos passam a receber a tela de intervalo e continuam no ar; Voltar retorna ao OBS
+    const before = (await worker("d1"))!.pid;
+    const pz = await j("POST", "/engine/pause");
+    assert.equal(pz.status, 200, JSON.stringify(pz.data));
+    assert.equal(pz.data.paused, true);
+    await waitFor(async () => { const w = await worker("d1"); return !!w && w.pid !== before && w.state === "running"; }, 30_000);
+    await waitFor(() => platReady(`d1/${DEST_KEYS[0]}`), 20_000);
+    const st7 = (await j("GET", "/engine/status")).data as { source: { bitrateKbps: number | null; fps: number | null; width: number | null } };
+    assert.ok(st7.source.bitrateKbps && st7.source.bitrateKbps > 50, `bitrate real do OBS (${st7.source.bitrateKbps})`);
+    assert.equal(st7.source.width, 640, "resolução lida do vídeo");
+    assert.equal(Math.round(st7.source.fps ?? 0), 30, "FPS lido do vídeo");
+    const rz = await j("POST", "/engine/resume");
+    assert.equal(rz.data.paused, false);
+    await waitFor(async () => (await worker("d1"))?.state === "running", 30_000);
+    await waitFor(() => platReady(`d1/${DEST_KEYS[0]}`), 20_000);
+
     // 8) Derruba o FFmpeg de d1: só ele reinicia; d2 segue com o mesmo PID
     await waitFor(async () => (await worker("d2"))?.state === "running", 15_000);
     const d1pid = (await worker("d1"))!.pid!;
