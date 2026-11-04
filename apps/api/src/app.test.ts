@@ -29,6 +29,8 @@ import { EngineStore } from "./engine/store.js";
 import { TEST_KEY_HEX, fakeFfmpeg, tmp } from "./engine/test-helpers.js";
 import { MemoryAdminSessions } from "./db/admin-sessions.js";
 import { MemoryHistory } from "./db/history.js";
+import { HealthMonitor, MemoryHealthRepo } from "./engine/health.js";
+import { createServer as tcpServer, type Server as TcpServer } from "node:net";
 
 process.env.MSH_SILENT = "1";
 const TOKEN = "t".repeat(40);
@@ -44,7 +46,12 @@ async function withApi(fn: (call: Call, base: string) => Promise<void>) {
     ffmpegPath: fakeFfmpeg(dir), inputUrl: "rtmp://127.0.0.1/live", ingestPath: "live", ingestUser: "obs",
     liveLockPath: join(dir, "live.lock"), disarmAfterSeconds: 120, pollIntervalMs: 1_000_000,
   });
-  const server = buildServer("test", { engine, adminToken: TOKEN, sessions: new MemoryAdminSessions(), history, sseIntervalMs: 50 });
+  const health = new HealthMonitor({
+    store: (engine as unknown as { o: { store: EngineStore } }).o.store, repo: new MemoryHealthRepo(), history,
+    isRunning: (id) => engine.isRunning(id), intervalSeconds: 300, staleSeconds: 900, concurrency: 4, check: { timeoutMs: 500 },
+  });
+  engine.attachHealth(health);
+  const server = buildServer("test", { engine, adminToken: TOKEN, sessions: new MemoryAdminSessions(), history, health, sseIntervalMs: 50 });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   const { port } = server.address() as AddressInfo;
   const base = `http://127.0.0.1:${port}`;
@@ -165,4 +172,24 @@ test("histórico: rotas respondem e validam parâmetros", async () => {
     assert.equal((await call("GET", "/engine/history/sessions")).status, 200);
     assert.equal((await call("GET", "/engine/history/events?destination=xx")).status, 400);
   });
+});
+
+test("health check pela API: por destino, todos, série; destino inexistente 404", async () => {
+  const rtmp: TcpServer = tcpServer((c) => { c.on("data", () => c.write(Buffer.concat([Buffer.from([3]), Buffer.alloc(3072)]))); c.on("error", () => undefined); });
+  await new Promise<void>((r) => rtmp.listen(0, "127.0.0.1", r));
+  const port = (rtmp.address() as AddressInfo).port;
+  await withApi(async (call) => {
+    const d = (await (await call("POST", "/engine/destinations", { name: "Local", url: `rtmp://127.0.0.1:${port}/app`, streamKey: "k" })).json()) as { id: string };
+    const one = (await (await call("POST", `/engine/destinations/${d.id}/check`)).json()) as { health: { status: string; last: { rtmp: { ok: boolean } } } };
+    assert.equal(one.health.status, "healthy");
+    assert.equal(one.health.last.rtmp.ok, true);
+    const all = (await (await call("POST", "/engine/check")).json()) as Array<{ health: { status: string } }>;
+    assert.equal(all[0]?.health.status, "healthy");
+    const series = (await (await call("GET", `/engine/destinations/${d.id}/checks?hours=24`)).json()) as unknown[];
+    assert.ok(series.length >= 1);
+    const st = (await (await call("GET", "/engine/status")).json()) as { destinations: Array<{ health: { status: string } }> };
+    assert.equal(st.destinations[0]?.health.status, "healthy");
+    assert.equal((await call("POST", "/engine/destinations/00000000-0000-0000-0000-000000000000/check")).status, 404);
+  });
+  rtmp.close();
 });

@@ -108,6 +108,14 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
       assert.equal((await j("POST", "/engine/destinations", { ...d, streamKey: DEST_KEYS[i] })).status, 201);
     }
 
+    // 5b) Link Health Check contra a "plataforma" real: sem publicar nada nela
+    const chk = (await j("POST", "/engine/check")).data as unknown as Array<{ name: string; health: { status: string; reasons: string[] } }>;
+    const hs = Object.fromEntries(chk.map((x) => [x.name, x.health.status]));
+    assert.deepEqual(hs, { d1: "healthy", d2: "healthy", d3: "unreachable" }, JSON.stringify(chk));
+    assert.match(chk.find((x) => x.name === "d3")!.health.reasons[0]!, /TCP 1: conexão recusada/);
+    const platPaths = (await (await fetch(`http://127.0.0.1:${P.platApi}/v3/paths/list`)).json()) as { items: unknown[] };
+    assert.equal(platPaths.items.length, 0, "a verificação não criou nenhuma publicação na plataforma");
+
     // 6) Key certa, no formato do OBS (Servidor: rtmp://IP:1935 | Chave: live?user=obs&pass=KEY)
     const obs = publish(`rtmp://127.0.0.1:${P.hubRtmp}`, ["-rtmp_app", "", "-rtmp_playpath", `live?user=obs&pass=${ingestKey}`]);
     void obs;
@@ -121,6 +129,8 @@ test("e2e: OBS -> MediaMTX -> motor -> vários destinos", { skip: !BIN && "defin
     assert.equal((await worker("d2"))!.mode, "transcode");
     await waitFor(async () => ((await worker("d3"))?.restarts ?? 0) >= 2, 15_000);
     assert.ok(existsSync(lock), "live.lock existe durante a live");
+    const d1h = (await status()).destinations.find((d) => d.name === "d1") as unknown as { health: { status: string; source: string } };
+    assert.deepEqual([d1h.health.status, d1h.health.source], ["healthy", "live"], "destino no ar não é sondado");
     assert.equal((await status()).live, true);
 
     // 8) Derruba o FFmpeg de d1: só ele reinicia; d2 segue com o mesmo PID

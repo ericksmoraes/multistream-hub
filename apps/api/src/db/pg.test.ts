@@ -12,6 +12,8 @@ import { SecretBox, hashKey } from "../engine/crypto.js";
 import { DuplicateError } from "../engine/types.js";
 import { TEST_KEY_HEX, tmp } from "../engine/test-helpers.js";
 import { PgAdminSessions } from "./admin-sessions.js";
+import { PgHealthRepo } from "./health-repo.js";
+import type { CheckResult } from "../engine/linkcheck.js";
 import { PgHistory } from "./history.js";
 import { createPool, importLegacy, runMigrations } from "./migrate.js";
 import { PgStore } from "./pg-store.js";
@@ -39,11 +41,11 @@ async function dump(): Promise<string> {
 }
 
 test("migrações: aplicam uma vez e são idempotentes", { skip }, async () => {
-  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico"]);
+  assert.deepEqual(await runMigrations(pool), ["001_etapa3_destinos_historico", "002_etapa4_link_checks"]);
   assert.deepEqual(await runMigrations(pool), []);
   await Promise.all([runMigrations(pool), runMigrations(pool)]); // concorrentes: o advisory lock serializa
   const t = await pool.query("SELECT count(*)::int AS n FROM schema_migrations");
-  assert.equal(t.rows[0].n, 1);
+  assert.equal(t.rows[0].n, 2);
 });
 
 test("importa o engine.json da Etapa 2 uma vez; repetidos entram desabilitados; arquivo intacto", { skip }, async () => {
@@ -135,4 +137,26 @@ test("PgAdminSessions: só o hash vai ao banco; expira; logout invalida", { skip
   const t2 = await s.create(null);
   await s.destroy(t2);
   assert.equal(await s.valid(t2), false);
+});
+
+test("PgHealthRepo: grava, último por destino, série de 24 h, retenção e remoção em cascata", { skip }, async () => {
+  const s = await new PgStore(pool, box).load();
+  const d = await s.create({ name: "Saúde", url: "rtmp://saude/app", streamKey: "SAUDE-KEY" });
+  const repo = new PgHealthRepo(pool);
+  const mk = (at: Date, status: CheckResult["status"], ms: number): CheckResult => ({
+    status, checkedAt: at.toISOString(), totalMs: ms + 5, target: { host: "saude", port: 1935, tls: false },
+    dns: { ok: true, ms: 1, addresses: ["10.0.0.1"] }, tcp: { ok: true, ms, samplesMs: [ms], reachable: 1, tried: 1 },
+    tls: null, rtmp: { ok: true, ms: 2 }, reasons: [],
+  });
+  await repo.save(d.id, mk(new Date(Date.now() - 40 * 86400_000), "healthy", 10)); // antigo: será podado
+  await repo.save(d.id, mk(new Date(Date.now() - 3600_000), "degraded", 400));
+  await repo.save(d.id, mk(new Date(), "healthy", 20));
+  assert.equal((await repo.latest()).get(d.id)?.tcp?.ms, 20);
+  assert.deepEqual((await repo.history(d.id, 24)).map((p) => p.status), ["degraded", "healthy"]);
+  await repo.prune(30);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM link_checks WHERE destination_id = $1", [d.id])).rows[0].n, 2);
+  await repo.save("00000000-0000-0000-0000-000000000000", mk(new Date(), "healthy", 1)); // destino inexistente: ignorado
+  await s.remove(d.id);
+  assert.equal((await pool.query("SELECT count(*)::int AS n FROM link_checks WHERE destination_id = $1", [d.id])).rows[0].n, 0);
+  assert.ok(!(await dump()).includes("SAUDE-KEY"));
 });

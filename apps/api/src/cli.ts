@@ -14,6 +14,7 @@ const HELP = `Uso: msh <comando>
 
   status                         estado da fonte, do motor e de cada destino
   arm | disarm                   arma/desarma a transmissão para os destinos
+  check [ID]                     Link Health Check (DNS, TCP, TLS, RTMP) de um destino ou de todos
   ingest rotate                  gera uma NOVA key para o OBS (a antiga deixa de valer)
   dest list                      lista destinos (sem as keys)
   dest add --name N --url URL [--mode auto|copy|transcode] [--bitrate KBPS] [--disabled]
@@ -71,8 +72,18 @@ async function readSecret(prompt: string): Promise<string> {
   });
 }
 
+type Health = {
+  status: string; source: string; reasons: string[]; tcpMs: number | null;
+  last: null | {
+    dns: { ok: boolean; ms: number | null; addresses: string[]; error?: string };
+    tcp: null | { ok: boolean; ms: number | null; reachable: number; tried: number; error?: string };
+    tls: null | { ok: boolean; ms: number | null; daysLeft: number | null; error?: string };
+    rtmp: null | { ok: boolean; ms: number | null; error?: string };
+  };
+};
+const HEALTH: Record<string, string> = { healthy: "OK", degraded: "ALERTA", unreachable: "FALHA", unknown: "?" };
 type Dest = {
-  id: string; name: string; url: string; enabled: boolean; mode: string; flaggedDuplicate?: boolean;
+  id: string; name: string; url: string; enabled: boolean; mode: string; flaggedDuplicate?: boolean; health?: Health | null;
   worker: null | { state: string; mode: string | null; fps: number | null; bitrateKbps: number | null; restarts: number; uptimeSeconds: number; lastError: string | null; nextRetryInMs: number | null };
 };
 type Status = {
@@ -96,7 +107,9 @@ function printStatus(s: Status): void {
     if (w?.state === "running") extra = ` ${w.mode} ${w.bitrateKbps ?? "?"} kbps${w.fps ? ` ${w.fps} fps` : ""} no ar há ${w.uptimeSeconds}s`;
     if (w?.state === "backoff") extra = ` nova tentativa em ${Math.ceil((w.nextRetryInMs ?? 0) / 1000)}s`;
     if (w && w.restarts) extra += ` (reinícios: ${w.restarts})`;
-    console.log(`  ${d.id}  ${d.name.padEnd(16)} ${st.padEnd(12)} ${d.url}${extra}`);
+    const hl = d.health ? `link:${HEALTH[d.health.status] ?? d.health.status}` : "";
+    console.log(`  ${d.id}  ${d.name.padEnd(16)} ${st.padEnd(12)} ${hl.padEnd(12)} ${d.url}${extra}`);
+    if (d.health && d.health.status !== "healthy" && d.health.reasons.length) console.log(`      link: ${d.health.reasons.join("; ")}`);
     if (w && w.state !== "running" && w.lastError) console.log(`      último erro: ${w.lastError}`);
   }
 }
@@ -116,6 +129,46 @@ async function main(argv: string[]): Promise<void> {
   if (!cfg.adminToken) throw new Error("ADMIN_API_TOKEN não definido (rode como root: sudo msh ...)");
 
   if (cmd === "status") return printStatus((await call("GET", "/engine/status")) as Status);
+  if (cmd === "check") {
+    const target = sub;
+    const show = (name: string, h: Health) => {
+      const L = h.last;
+      const step = (label: string, x: { ok: boolean; ms: number | null; error?: string } | null, extra = "") =>
+        x ? `${label} ${x.ok ? "ok" : "FALHOU"}${x.ms !== null ? ` ${x.ms} ms` : ""}${extra}${x.error ? ` (${x.error})` : ""}` : null;
+      console.log(`${name.padEnd(16)} ${HEALTH[h.status] ?? h.status}${h.source === "live" ? " (no ar: sem sondagem)" : ""}`);
+      if (L && h.source !== "live") {
+        const parts = [
+          step("DNS", L.dns, L.dns.addresses.length ? ` [${L.dns.addresses.join(", ")}]` : ""),
+          step("TCP", L.tcp, L.tcp && L.tcp.tried > 1 ? ` (${L.tcp.reachable}/${L.tcp.tried} endereços)` : ""),
+          step("TLS", L.tls, L.tls?.daysLeft != null ? `, certificado vale mais ${L.tls.daysLeft} dias` : ""),
+          step("RTMP", L.rtmp),
+        ].filter(Boolean);
+        console.log(`    ${parts.join(" | ")}`);
+      }
+      if (h.reasons.length && h.status !== "healthy") console.log(`    motivo: ${h.reasons.join("; ")}`);
+    };
+    if (target) {
+      const r = (await call("POST", `/engine/destinations/${target}/check`)) as { health: Health };
+      const d = ((await call("GET", "/engine/destinations")) as Dest[]).find((x) => x.id === target);
+      return show(d?.name ?? target, r.health);
+    }
+    console.log("Verificando todos os destinos (pode levar alguns segundos)...");
+    for (const d of (await call("POST", "/engine/check")) as Array<{ name: string; health: Health }>) show(d.name, d.health);
+    return;
+  }
+  if (cmd === "arm") {
+    const st = (await call("GET", "/engine/status")) as Status;
+    const bad = st.destinations.filter((d) => d.enabled && !d.flaggedDuplicate && d.health?.status === "unreachable");
+    if (bad.length && !rest.includes("--yes") && sub !== "--yes") {
+      console.log(`Atenção: ${bad.map((d) => d.name).join(", ")} não está(ão) alcançável(is) na última verificação.`);
+      if (!process.stdin.isTTY) throw new Error("use 'msh arm --yes' para armar mesmo assim");
+      const ans = await new Promise<string>((resolve) => {
+        const rl = createInterface({ input: process.stdin, output: process.stdout });
+        rl.question("Armar mesmo assim? [s/N] ", (a) => { rl.close(); resolve(a); });
+      });
+      if (!/^s(im)?$/i.test(ans.trim())) return void console.log("Cancelado.");
+    }
+  }
   if (cmd === "arm" || cmd === "disarm") {
     const s = (await call("POST", `/engine/${cmd}`)) as Status;
     if (cmd === "arm" && !s.source.ready) console.log("Armado. Os destinos começam assim que o OBS publicar.");

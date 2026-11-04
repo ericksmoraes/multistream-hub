@@ -12,6 +12,28 @@ export interface Worker {
   lastError: string | null;
 }
 export type Mode = "auto" | "copy" | "transcode";
+export type HealthStatus = "healthy" | "degraded" | "unreachable" | "unknown";
+interface Step { ok: boolean; ms: number | null; error?: string }
+export interface CheckResult {
+  status: HealthStatus;
+  checkedAt: string;
+  totalMs: number;
+  target: { host: string; port: number; tls: boolean };
+  dns: Step & { addresses: string[] };
+  tcp: (Step & { samplesMs: number[]; reachable: number; tried: number }) | null;
+  tls: (Step & { daysLeft: number | null; validTo: string | null; protocol: string | null }) | null;
+  rtmp: Step | null;
+  reasons: string[];
+}
+export interface Health {
+  status: HealthStatus;
+  source: "live" | "check" | "stale" | "never" | "running_check";
+  checkedAt: string | null;
+  tcpMs: number | null;
+  reasons: string[];
+  last: CheckResult | null;
+}
+export interface HealthPoint { at: string; status: HealthStatus; tcpMs: number | null; totalMs: number }
 export interface Destination {
   id: string;
   name: string;
@@ -21,6 +43,7 @@ export interface Destination {
   videoBitrateKbps: number | null;
   flaggedDuplicate: boolean;
   worker: Worker | null;
+  health: Health | null;
 }
 export interface Status {
   armed: boolean;

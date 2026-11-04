@@ -15,7 +15,11 @@ export function Tally({ status, connected }: { status: Status | null; connected:
 
   async function toggle() {
     if (armed && live && !confirm(`Encerrar a transmissão para ${active} destino(s)? O OBS pode continuar publicando.`)) return;
-    if (!armed && !confirm("Armar o motor? Os destinos habilitados começam a transmitir assim que o OBS publicar.")) return;
+    if (!armed) {
+      const bad = status!.destinations.filter((d) => d.enabled && !d.flaggedDuplicate && d.health?.status === "unreachable").map((d) => d.name);
+      const warn = bad.length ? `\n\nAtenção: ${bad.join(", ")} não respondeu na última verificação de link.` : "";
+      if (!confirm(`Armar o motor? Os destinos habilitados começam a transmitir assim que o OBS publicar.${warn}`)) return;
+    }
     setBusy(true);
     try {
       await api("POST", armed ? "/engine/disarm" : "/engine/arm");

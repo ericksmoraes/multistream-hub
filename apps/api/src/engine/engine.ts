@@ -7,6 +7,7 @@ import type { SourceProbe, SourceState } from "./mediamtx.js";
 import { ConflictError, nullHistory, type HistorySink, type Store, type StoredDestination } from "./types.js";
 import { MAX_DESTINATIONS, ValidationError, type ValidDestination } from "./validate.js";
 import { DestinationWorker, type WorkerSnapshot } from "./worker.js";
+import type { DestinationHealth, HealthMonitor } from "./health.js";
 
 export interface EngineOptions {
   store: Store;
@@ -37,6 +38,7 @@ export interface PublicDestination {
   createdAt: string;
   updatedAt: string;
   worker: WorkerSnapshot | null;
+  health: DestinationHealth | null;
 }
 
 export interface AuthRequest {
@@ -65,9 +67,20 @@ export class Engine {
   private stopped = false;
   private liveOpen = false;
   private readonly history: HistorySink;
+  private health: HealthMonitor | null = null;
 
   constructor(private readonly o: EngineOptions) {
     this.history = o.history ?? nullHistory;
+  }
+
+  /** Liga o Link Health Check (Etapa 4). */
+  attachHealth(h: HealthMonitor): void {
+    this.health = h;
+  }
+
+  /** Está transmitindo agora (o envio em curso prova o link; não precisa de sondagem). */
+  isRunning(id: string): boolean {
+    return this.workers.get(id)?.snapshot().state === "running";
   }
 
   start(): void {
@@ -268,6 +281,7 @@ export class Engine {
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
       worker: this.workers.get(d.id)?.snapshot() ?? null,
+      health: this.health?.effective(d.id) ?? null,
     };
   }
 
@@ -275,6 +289,7 @@ export class Engine {
     if (this.o.store.list().length >= MAX_DESTINATIONS) throw new ValidationError("destinations", `limite de ${MAX_DESTINATIONS} destinos`);
     const d = await this.o.store.create(v);
     this.history.event({ type: "dest_created", destinationId: d.id, destinationName: d.name, message: d.url });
+    void this.health?.checkOne(d.id);
     await this.tick();
     return this.toPublic(this.o.store.get(d.id)!);
   }
@@ -288,6 +303,10 @@ export class Engine {
     if (!d) return undefined;
     const changed = Object.keys(v).map((k) => (k === "streamKey" ? "stream key" : k)).join(", ");
     this.history.event({ type: "dest_updated", destinationId: id, destinationName: d.name, message: changed });
+    if (v.url !== undefined && v.url !== cur.url) {
+      this.health?.forget(id);
+      void this.health?.checkOne(id);
+    }
     const needsRestart = v.url !== undefined || v.streamKey !== undefined || v.mode !== undefined || v.videoBitrateKbps !== undefined;
     const w = this.workers.get(id);
     if (w && needsRestart) await w.restart();
@@ -300,6 +319,7 @@ export class Engine {
     const ok = await this.o.store.remove(id);
     if (ok) {
       this.history.event({ type: "dest_removed", destinationId: id, destinationName: d?.name ?? null });
+      this.health?.forget(id);
       await this.tick();
     }
     return ok;

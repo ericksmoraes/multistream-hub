@@ -66,4 +66,19 @@ CREATE TABLE app_meta (
 );
 `,
   },
+  {
+    id: "002_etapa4_link_checks",
+    sql: `
+CREATE TABLE link_checks (
+  id             bigserial PRIMARY KEY,
+  destination_id uuid NOT NULL REFERENCES destinations(id) ON DELETE CASCADE,
+  at             timestamptz NOT NULL,
+  status         text NOT NULL CHECK (status IN ('healthy','degraded','unreachable','unknown')),
+  tcp_ms         real,
+  total_ms       real NOT NULL,
+  result         jsonb NOT NULL
+);
+CREATE INDEX link_checks_dest_at_idx ON link_checks (destination_id, at DESC);
+`,
+  },
 ];

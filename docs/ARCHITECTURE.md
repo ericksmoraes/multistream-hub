@@ -130,3 +130,40 @@ Navegador ─HTTP─▶ Nginx (allowlist) ─┬─ /         painel React (SPA 
 | 7 | Eventos e sessões de live registrados e consultáveis | `engine.test`, `pg.test`, `e2e.test`; `msh history`; aba Histórico |
 | 8 | Testes unitários, API com PostgreSQL real, migração do `engine.json` e E2E da Etapa 2 | `npm test`, `scripts/test-pg.sh --e2e`, jobs `build-test` e `e2e` |
 | 9 | Atualização pelo `update.sh`, com rollback automático se migração ou health check falharem | simulação Etapa 2 → 3 → rollback → 3 |
+
+## Etapa 4 — Link Health Check
+
+```
+HealthMonitor (na API) ── a cada 15 s procura destinos vencidos (intervalo 5 min) ou sob demanda ──┐
+  semáforo: até 4 verificações simultâneas; cada etapa com timeout de 5 s                          ▼
+  checkLink(url):  DNS (lookup, até 8 endereços) ─▶ TCP (até 4 endereços; 3 amostras, mediana)
+                   ─▶ TLS (só rtmps: SNI, cadeia, nome, dias até expirar) ─▶ RTMP (C0+C1 ─▶ S0+S1, desconecta)
+        │
+        ├─▶ link_checks (PostgreSQL, 30 dias)      ├─▶ evento link_status quando o estado muda
+        └─▶ status do destino na API / SSE / painel / msh status
+```
+
+- **Sem publicar**: o verificador só envia os 1537 bytes do C0+C1 do handshake RTMP. Nunca envia app, stream key
+  ou comandos `connect`/`publish`, então nenhuma live é aberta nem a key sai do servidor.
+- **Estados**: `healthy` (tudo ok); `degraded` (funciona, com alerta: latência TCP acima de
+  `HEALTH_LATENCY_WARN_MS`, certificado com menos de `HEALTH_CERT_WARN_DAYS` dias, só parte dos endereços do DNS
+  respondendo ou amostras TCP falhando); `unreachable` (alguma etapa falhou, com a etapa e o motivo);
+  `unknown` (nunca verificado, em andamento ou verificação com mais de `HEALTH_STALE_SECONDS`).
+- **Destinos no ar** não são sondados: aparecem como `healthy` com origem `live`.
+- **Ao armar** com destino habilitado em `unreachable`, o painel e a CLI avisam e pedem confirmação (não bloqueiam).
+- **Alcance**: verifica qualquer host cadastrado, inclusive da rede interna (servidores RTMP locais são legítimos);
+  só quem acessa o painel ou a CLI cadastra destinos.
+
+## Critérios de aceite — Etapa 4
+
+| # | Critério | Como verificar |
+|---|---|---|
+| 1 | DNS, TCP, TLS (rtmps) e RTMP verificados e cronometrados separadamente; falha indica etapa e motivo | `linkcheck.test` |
+| 2 | Quatro estados conforme as regras; limites configuráveis no `api.env` | `linkcheck.test` (latência, endereços parciais, certificado), `health.test` (unknown/stale) |
+| 3 | Nunca envia a stream key nem inicia publicação | `linkcheck.test` (servidor registra só 1537 bytes); `e2e.test` (MediaMTX real sem nenhum path publicado) |
+| 4 | Periódico e sob demanda; destino travado não afeta os outros nem o motor | `health.test` (travado × bom, deduplicação, checkDue) |
+| 5 | Destinos no ar não são sondados e aparecem healthy | `health.test` (zero conexões), `e2e.test` (origem `live`) |
+| 6 | Resultados no PostgreSQL (30 dias); mudança de estado no histórico | `pg.test` (série, retenção, cascata), `health.test` (evento) |
+| 7 | Painel com selo, etapas, botão de verificar e gráfico; CLI `msh check` | painel testado no navegador; `app.test` (rotas) |
+| 8 | Aviso com confirmação ao armar com destino unreachable | painel (`confirm`) e `msh arm` (pergunta ou `--yes`) |
+| 9 | Testes com DNS inexistente, recusa, timeout, certificado expirando/de outro nome/autoassinado e servidor não-RTMP | `linkcheck.test` |

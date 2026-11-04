@@ -16,6 +16,7 @@ export interface Config {
   disarmAfterSeconds: number;
   pollIntervalMs: number;
   databaseUrl: string;
+  health: { intervalSeconds: number; staleSeconds: number; concurrency: number; timeoutMs: number; latencyWarnMs: number; certWarnDays: number };
 }
 
 function num(v: string | undefined, def: number): number {
@@ -40,6 +41,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     ffmpegPath: env.FFMPEG_PATH ?? "/usr/bin/ffmpeg",
     disarmAfterSeconds: num(env.DISARM_AFTER_SECONDS, 120),
     pollIntervalMs: num(env.ENGINE_POLL_MS, 2000),
+    health: {
+      intervalSeconds: num(env.HEALTH_INTERVAL_SECONDS, 300),
+      staleSeconds: num(env.HEALTH_STALE_SECONDS, 900),
+      concurrency: Math.max(1, num(env.HEALTH_CONCURRENCY, 4)),
+      timeoutMs: num(env.HEALTH_TIMEOUT_MS, 5000),
+      latencyWarnMs: num(env.HEALTH_LATENCY_WARN_MS, 300),
+      certWarnDays: num(env.HEALTH_CERT_WARN_DAYS, 14),
+    },
     databaseUrl: env.DATABASE_URL && !env.DATABASE_URL.includes("CHANGE_ME") ? env.DATABASE_URL : "",
   };
 }

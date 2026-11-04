@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AdminSessions } from "./db/admin-sessions.js";
 import { SESSION_TTL_HOURS } from "./db/admin-sessions.js";
 import type { HistoryReader } from "./db/history.js";
+import type { HealthMonitor } from "./engine/health.js";
 import { safeEqual } from "./engine/crypto.js";
 import type { AuthRequest, Engine } from "./engine/engine.js";
 import { ConflictError, DuplicateError } from "./engine/types.js";
@@ -19,6 +20,7 @@ export interface AppDeps {
   sessions: AdminSessions;
   history: HistoryReader;
   sseIntervalMs?: number;
+  health?: HealthMonitor;
 }
 
 class HttpError extends Error {
@@ -177,6 +179,11 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
         ...(sess !== null ? { sessionId: Number(sess) } : {}),
       }));
     }
+    if (method === "POST" && path === "/engine/check") {
+      if (!deps.health) throw new HttpError(404, "not_found");
+      await deps.health.checkAll();
+      return send(res, 200, e.listDestinations().map((d) => ({ id: d.id, name: d.name, health: d.health })));
+    }
     if (seg[1] === "destinations") {
       const id = seg[2];
       if (id && !UUID.test(id)) throw new HttpError(404, "not_found");
@@ -198,6 +205,18 @@ export function buildServer(version = process.env.APP_VERSION ?? "dev", deps?: A
         if (method === "DELETE") {
           return (await e.removeDestination(id)) ? send(res, 204, {}) : send(res, 404, { error: "not_found" });
         }
+      }
+      if (id && seg[3] === "check" && method === "POST") {
+        if (!deps.health) throw new HttpError(404, "not_found");
+        if (!e.listDestinations().some((x) => x.id === id)) throw new HttpError(404, "not_found");
+        if (e.isRunning(id)) return send(res, 200, { skipped: "no ar", health: deps.health.effective(id) });
+        await deps.health.checkOne(id);
+        return send(res, 200, { health: deps.health.effective(id) });
+      }
+      if (id && seg[3] === "checks" && method === "GET") {
+        if (!deps.health) throw new HttpError(404, "not_found");
+        const hours = Math.min(Math.max(Number(url.searchParams.get("hours") ?? 24) || 24, 1), 24 * 30);
+        return send(res, 200, await deps.health.history(id, hours));
       }
       if (id && seg[3] === "restart" && method === "POST") {
         return (await e.restartDestination(id)) ? send(res, 200, { restarted: true }) : send(res, 409, { error: "not_running" });

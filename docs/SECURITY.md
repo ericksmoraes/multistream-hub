@@ -10,6 +10,7 @@
 - **Rede**: UFW deny-by-default; painel só para `ADMIN_IPS` (UFW + Nginx); ingestão 1935 só para `OBS_IPS`; fail2ban no SSH.
 - **API de controle**: `/api/engine/*` exige `ADMIN_API_TOKEN` (CLI, comparação em tempo constante) ou sessão do painel, além da allowlist de IPs do Nginx.
 - **Painel (provisório até a Etapa 6)**: login com o `ADMIN_API_TOKEN`; sessão de 12 h em cookie `HttpOnly; SameSite=Strict` (`Secure` quando atrás de HTTPS); no banco só o SHA-256 da sessão; mutações exigem `X-MSH-CSRF: 1`; 5 erros de login por minuto bloqueiam o IP. **Sem TLS até a Etapa 6**: o cookie trafega em texto na rede, então use o painel só pela rede interna.
+- **Link Health Check**: conexões de saída só para os hosts cadastrados como destino; envia apenas o C0+C1 do handshake RTMP (nunca app, key ou publish); TLS validado com a cadeia do sistema (`rejectUnauthorized`).
 - **Backup**: o banco guarda as keys cifradas; sem o `STREAM_KEY_ENCRYPTION_KEY` (em `api.env`) elas não podem ser recuperadas. Faça backup dos dois, separadamente.
 - **Pendente (Etapa 6)**: autenticação, brute force, CSRF, rate limiting, sessões, auditoria, TLS, hardening final.
 

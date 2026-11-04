@@ -1,8 +1,23 @@
 import { useState, type FormEvent } from "react";
 import { api, ApiError, host, PRESETS, type Destination, type Mode, type Status } from "../api";
+import { HealthBadge, HealthDetail } from "./Health";
 
 export function Destinations({ status }: { status: Status }) {
   const [editing, setEditing] = useState<Destination | "new" | null>(null);
+  const [detail, setDetail] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const detailDest = status.destinations.find((d) => d.id === detail) ?? null;
+
+  async function checkAll() {
+    setChecking(true);
+    try {
+      await api("POST", "/engine/check");
+    } catch (e) {
+      alert((e as Error).message);
+    } finally {
+      setChecking(false);
+    }
+  }
 
   async function remove(d: Destination) {
     const onAir = status.live && d.worker;
@@ -20,11 +35,14 @@ export function Destinations({ status }: { status: Status }) {
     <section>
       <div className="section-head">
         <h2>Destinos</h2>
-        <button className="primary" onClick={() => setEditing("new")}>Adicionar destino</button>
+        <div className="form-actions">
+          <button onClick={() => void checkAll()} disabled={checking || !status.destinations.length}>{checking ? "Verificando…" : "Verificar todos os links"}</button>
+          <button className="primary" onClick={() => setEditing("new")}>Adicionar destino</button>
+        </div>
       </div>
       {!status.destinations.length ? <p className="notice">Nenhum destino ainda.</p> : (
         <table className="list">
-          <thead><tr><th>Nome</th><th>Servidor</th><th>Modo</th><th>Situação</th><th /></tr></thead>
+          <thead><tr><th>Nome</th><th>Servidor</th><th>Modo</th><th>Situação</th><th>Link</th><th /></tr></thead>
           <tbody>
             {status.destinations.map((d) => (
               <tr key={d.id}>
@@ -32,7 +50,9 @@ export function Destinations({ status }: { status: Status }) {
                 <td className="muted">{host(d.url)}</td>
                 <td>{d.mode === "auto" ? "Automático" : d.mode === "copy" ? "Sem recodificar" : `Recodificar ${d.videoBitrateKbps ?? 6000} kbps`}</td>
                 <td>{d.flaggedDuplicate ? <span className="warn">Duplicado</span> : d.enabled ? "Habilitado" : "Desabilitado"}</td>
+                <td><button className="link-plain" onClick={() => setDetail(detail === d.id ? null : d.id)}><HealthBadge h={d.health} /></button></td>
                 <td className="actions">
+                  <button onClick={() => setDetail(detail === d.id ? null : d.id)}>Saúde</button>
                   <button onClick={() => setEditing(d)}>Editar</button>
                   <button className="danger" onClick={() => void remove(d)}>Remover</button>
                 </td>
@@ -41,6 +61,7 @@ export function Destinations({ status }: { status: Status }) {
           </tbody>
         </table>
       )}
+      {detailDest && <HealthDetail d={detailDest} onClose={() => setDetail(null)} />}
     </section>
   );
 }

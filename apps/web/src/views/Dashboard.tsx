@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { api, duration, host, type Destination, type Status } from "../api";
+import { HealthBadge } from "./Health";
 
 const LABEL: Record<string, string> = { running: "No ar", starting: "Conectando", backoff: "Tentando de novo", stopped: "Parado" };
 
@@ -43,7 +44,7 @@ function Row({ d, live }: { d: Destination; live: boolean }) {
     <li className={`row st-${st}`}>
       <div className="row-main">
         <strong>{d.name}</strong>
-        <span className="muted">{host(d.url)}</span>
+        <span className="muted">{host(d.url)} {d.health && d.health.source !== "live" && <a href="#destinos"><HealthBadge h={d.health} /></a>}</span>
       </div>
       <div className="row-state">
         <span className="badge">{text}</span>

@@ -13,6 +13,22 @@ Entre com o token de acesso (`sudo grep ADMIN_API_TOKEN /etc/multistream-hub/api
 - **Destinos**: cadastro e edição. A stream key só pode ser escrita; deixe o campo em branco para manter a atual.
 - **Key do OBS**: gera uma nova key e mostra o servidor e a chave para copiar, uma única vez.
 - **Histórico**: lives (início, duração, destinos, falhas) e eventos; clique numa live para ver os eventos dela.
+- **Saúde do link** (aba Destinos, botão Saúde): resultado por etapa (DNS, TCP, TLS, RTMP), motivo de alerta ou
+  falha, latência das últimas 24 h e o botão "Verificar agora". "Verificar todos os links" testa todos de uma vez.
+
+### Saúde do link
+
+Cada destino é verificado a cada 5 minutos, sem publicar nada e sem enviar a stream key:
+
+| Selo | Significado |
+|---|---|
+| Link ok | DNS, conexão, certificado (rtmps) e handshake RTMP responderam bem; ou o destino está transmitindo agora |
+| Link com alerta | Funciona, mas: latência acima de 300 ms, certificado expirando em menos de 14 dias ou parte dos servidores sem resposta |
+| Link fora | Alguma etapa falhou; o motivo diz qual (ex.: "TCP 1935: conexão recusada", "certificado expirado") |
+| Link não verificado | Ainda não verificado, ou a última verificação tem mais de 15 minutos |
+
+Link ok garante que o servidor da plataforma responde; **não** garante que a stream key esteja certa (para isso
+seria preciso publicar). Uma key errada só aparece quando o destino entra no ar, como erro do FFmpeg.
 
 Durante uma live, desarmar, reiniciar, desabilitar, editar a URL/key e remover pedem confirmação.
 
@@ -54,7 +70,9 @@ Opções: `--mode auto` (padrão: passthrough quando a fonte é H.264+AAC, senã
 `transcode`; `--bitrate` (kbps de vídeo, só no transcode, padrão 6000); `--disabled` (cria desabilitado).
 
 Outros comandos: `msh dest list`, `msh dest key ID` (troca a key), `msh dest set ID --url ...`,
-`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`.
+`msh dest enable|disable ID`, `msh dest restart ID`, `msh dest rm ID`, `msh history`, `msh check [ID]`
+(saúde do link por etapa; sem ID verifica todos). `msh arm` avisa se algum destino está com o link fora
+(`msh arm --yes` arma sem perguntar).
 
 Um destino com a mesma URL e a mesma key de outro é recusado. Os repetidos que vieram da Etapa 2 aparecem como
 **DUPLICADO** e ficam desabilitados: troque a URL ou a key (`msh dest key ID`) ou remova (`msh dest rm ID`).
@@ -98,5 +116,6 @@ journalctl -u msh-mediamtx -f   # conexões RTMP
 As mesmas operações existem em HTTP, em `/api/engine/*` (via Nginx, só IPs do painel) com o cabeçalho
 `Authorization: Bearer <ADMIN_API_TOKEN>`: `GET status`, `GET stream` (SSE), `POST arm|disarm`, `POST ingest/rotate`,
 `GET|POST destinations`, `GET|PATCH|DELETE destinations/:id`, `POST destinations/:id/restart`,
-`GET history/sessions`, `GET history/events?destination=&session=&limit=`. Destino duplicado responde 409.
+`GET history/sessions`, `GET history/events?destination=&session=&limit=`, `POST check`,
+`POST destinations/:id/check`, `GET destinations/:id/checks?hours=24`. Destino duplicado responde 409.
 Nenhuma resposta contém stream keys de destino. O token é provisório até a autenticação da Etapa 6.

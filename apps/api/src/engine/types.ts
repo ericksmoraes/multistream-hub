@@ -50,7 +50,8 @@ export type EngineEventType =
   | "source_online" | "source_offline"
   | "live_started" | "live_ended"
   | "dest_started" | "dest_running" | "dest_exited"
-  | "dest_created" | "dest_updated" | "dest_removed" | "ingest_rotated";
+  | "dest_created" | "dest_updated" | "dest_removed" | "ingest_rotated"
+  | "link_status";
 
 export interface EngineEvent {
   type: EngineEventType;
